@@ -1,7 +1,7 @@
 {
   "name": "@namecheap/tsoa",
   "description": "Build swagger-compliant REST APIs using TypeScript and Node",
-  "version": "6.6.2",
+  "version": "7.0.0-rc.0",
   "main": "./dist/index.js",
   "typings": "./dist/index.d.ts",
   "files": [
@@ -18,7 +18,8 @@
     "generation",
     "express",
     "hapi.js",
-    "koa"
+    "koa",
+    "fastify"
   ],
   "scripts": {
     "build": "yarn tsc",
@@ -28,23 +29,26 @@
   "author": "Luke Autry <lukeautry@gmail.com> (http://www.lukeautry.com)",
   "license": "MIT",
   "dependencies": {
-    "@namecheap/tsoa-cli": "^6.6.2",
-    "@namecheap/tsoa-runtime": "^6.6.2"
+    "@namecheap/tsoa-cli": "^7.0.0-rc.0",
+    "@namecheap/tsoa-runtime": "^7.0.0-rc.0"
   },
   "devDependencies": {
     "@types/node": "^18.0.0",
-    "typescript": "^5.7.2"
+    "typescript": "^5.7.2 || ^6.0.3"
   },
   "repository": {
     "type": "git",
     "url": "https://github.com/lukeautry/tsoa.git"
+  },
+  "bugs": {
+    "url": "https://github.com/lukeautry/tsoa/issues"
   },
   "bin": {
     "tsoa": "dist/cli.js"
   },
   "engines": {
     "yarn": ">=1.9.4",
-    "node": ">=18.0.0"
+    "node": "^22.12.0 || ^24.0.0 || ^26.0.0"
   },
   "engineStrict": true,
   "publishConfig": {

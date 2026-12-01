@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import YAML from 'yaml';
+import * as YAML from 'yaml';
 import yargs from 'yargs';
 import { hideBin } from 'yargs/helpers';
 import { Config, RoutesConfig, SpecConfig, Tsoa } from '@namecheap/tsoa-runtime';
@@ -8,7 +8,8 @@ import { generateRoutes } from './module/generate-routes';
 import { generateSpec } from './module/generate-spec';
 import { fsExists, fsReadFile } from './utils/fs';
 import { AbstractRouteGenerator } from './routeGeneration/routeGenerator';
-import { extname,isAbsolute } from 'node:path';
+import { extname, isAbsolute } from 'node:path';
+import * as ts from 'typescript';
 import type { CompilerOptions } from 'typescript';
 
 const workingDir: string = process.cwd();
@@ -54,7 +55,7 @@ const isJsExtension = (extension: string): boolean => extension === '.js' || ext
 const getConfig = async (configPath = 'tsoa.json'): Promise<Config> => {
   let config: Config;
   const ext = extname(configPath);
-  const configFullPath = isAbsolute(configPath) ? configPath : `${workingDir}/${configPath}`
+  const configFullPath = isAbsolute(configPath) ? configPath : `${workingDir}/${configPath}`;
   try {
     if (isYamlExtension(ext)) {
       const configRaw = await fsReadFile(configFullPath);
@@ -88,8 +89,39 @@ const resolveConfig = async (config?: string | Config): Promise<Config> => {
   return typeof config === 'object' ? config : getConfig(config);
 };
 
-const validateCompilerOptions = (config?: Record<string, unknown>): CompilerOptions => {
-  return (config || {}) as CompilerOptions;
+export const validateCompilerOptions = (config?: Record<string, unknown>, cwd = workingDir): CompilerOptions => {
+  const diagnostics: ts.Diagnostic[] = [];
+  const tsconfigPath = ts.findConfigFile(cwd, path => ts.sys.fileExists(path));
+  let baseOptions: CompilerOptions = {};
+  if (tsconfigPath) {
+    const parsed = ts.getParsedCommandLineOfConfigFile(
+      tsconfigPath,
+      {},
+      {
+        ...ts.sys,
+        onUnRecoverableConfigFileDiagnostic: diagnostic => diagnostics.push(diagnostic),
+      },
+    );
+    if (parsed) {
+      baseOptions = parsed.options;
+      diagnostics.push(...parsed.errors.filter(error => error.code !== 18002 && error.code !== 18003));
+    }
+  }
+
+  if (diagnostics.length) {
+    throw new Error(
+      ts.formatDiagnostics(diagnostics, {
+        getCanonicalFileName: fileName => fileName,
+        getCurrentDirectory: () => cwd,
+        getNewLine: () => ts.sys.newLine,
+      }),
+    );
+  }
+  const nativeOverrides = (config || {}) as CompilerOptions;
+  if (nativeOverrides.paths) {
+    baseOptions.pathsBasePath = cwd;
+  }
+  return Object.defineProperties({}, { ...Object.getOwnPropertyDescriptors(baseOptions), ...Object.getOwnPropertyDescriptors(nativeOverrides) });
 };
 
 export interface ExtendedSpecConfig extends SpecConfig {
@@ -113,9 +145,10 @@ export const validateSpecConfig = async (config: Config): Promise<ExtendedSpecCo
   }
   config.spec.version = config.spec.version || (await versionDefault());
 
-  config.spec.specVersion = config.spec.specVersion || 2;
-  if (config.spec.specVersion !== 2 && config.spec.specVersion !== 3) {
-    throw new Error('Unsupported Spec version.');
+  config.spec.specVersion = config.spec.specVersion || 3.1;
+  const supportedVersions = [2, 3, 3.1];
+  if (!supportedVersions.includes(config.spec.specVersion)) {
+    throw new Error(`Unsupported Spec version: ${config.spec.specVersion}.`);
   }
 
   if (config.spec.spec && !['immediate', 'recursive', 'deepmerge', undefined].includes(config.spec.specMerging)) {
@@ -183,7 +216,6 @@ export interface ExtendedRoutesConfig extends RoutesConfig {
   noImplicitAdditionalProperties: Exclude<Config['noImplicitAdditionalProperties'], undefined>;
   bodyCoercion: Exclude<RoutesConfig['bodyCoercion'], undefined>;
   controllerPathGlobs?: Config['controllerPathGlobs'];
-  multerOpts?: Config['multerOpts'];
   rootSecurity?: Config['spec']['rootSecurity'];
   routeGenerator?: string | RouteGeneratorImpl;
 }
@@ -219,7 +251,6 @@ const validateRoutesConfig = async (config: Config): Promise<ExtendedRoutesConfi
     noImplicitAdditionalProperties,
     bodyCoercion,
     controllerPathGlobs: config.controllerPathGlobs,
-    multerOpts: config.multerOpts,
     rootSecurity: config.spec.rootSecurity,
   };
 };

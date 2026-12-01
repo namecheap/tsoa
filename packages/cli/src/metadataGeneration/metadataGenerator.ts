@@ -1,13 +1,26 @@
 import { Config, Tsoa } from '@namecheap/tsoa-runtime';
 import { minimatch } from 'minimatch';
-import { convertCompilerOptionsFromJson, createProgram, forEachChild, isClassDeclaration, type ClassDeclaration, type CompilerOptions, type Program, type TypeChecker } from 'typescript';
+import {
+  convertCompilerOptionsFromJson,
+  createProgram,
+  forEachChild,
+  isClassDeclaration,
+  type ClassDeclaration,
+  type CompilerOptions,
+  type Node,
+  type Program,
+  type SourceFile,
+  type Type,
+  type TypeChecker,
+  type TypeNode,
+} from 'typescript';
 import { getDecorators } from '../utils/decoratorUtils';
 import { importClassesFromDirectories } from '../utils/importClassesFromDirectories';
 import { ControllerGenerator } from './controllerGenerator';
-import { NodeDecoratorProcessor } from './types/nodeDecoratorProcessor';
 import { GenerateMetadataError } from './exceptions';
-import { TypeResolver } from './typeResolver';
+import { TypeResolver } from './typeResolver/typeResolver';
 import { SecurityGenerator } from './securityGenerator';
+import { NodeDecoratorProcessor } from './types/nodeDecoratorProcessor';
 
 export interface MetadataGeneratorOptions {
   securityGenerator?: SecurityGenerator;
@@ -23,10 +36,12 @@ export class MetadataGenerator {
   private referenceTypeMap: Tsoa.ReferenceTypeMap = {};
   private modelDefinitionPosMap: { [name: string]: Array<{ fileName: string; pos: number }> } = {};
   private expressionOrigNameMap: Record<string, string> = {};
+  public readonly compilerOptions: CompilerOptions;
+  private typeResolver?: TypeResolver;
 
   constructor(
     entryFile: string,
-    private readonly compilerOptions?: CompilerOptions,
+    compilerOptions?: CompilerOptions,
     private readonly ignorePaths?: string[],
     controllers?: string[],
     private readonly rootSecurity: Tsoa.Security[] = [],
@@ -34,12 +49,21 @@ export class MetadataGenerator {
     esm = false,
     generatorOptions?: MetadataGeneratorOptions,
   ) {
-    TypeResolver.clearCache();
-    this.program = controllers ? this.setProgramToDynamicControllersFiles(controllers, esm) : createProgram([entryFile], this.resolveCompilerOptions(compilerOptions));
+    compilerOptions = this.resolveCompilerOptions(compilerOptions);
+    this.compilerOptions = { ...compilerOptions, strictNullChecks: compilerOptions?.strictNullChecks ?? compilerOptions?.strict ?? false };
+    this.program = controllers ? this.setProgramToDynamicControllersFiles(controllers, esm) : createProgram([entryFile], this.compilerOptions);
     this.typeChecker = this.program.getTypeChecker();
 
     this.securityGenerator = generatorOptions?.securityGenerator;
     this.customDecoratorProcessors = generatorOptions?.customDecoratorProcessors;
+  }
+
+  // [namecheap] Host apps construct MetadataGenerator with compilerOptions as raw JSON
+  // (string values like target: 'ES2020'), while createProgram needs the numeric enum values.
+  // Options the CLI already parsed from tsconfig carry numbers and are left as they are.
+  private resolveCompilerOptions(options?: CompilerOptions): CompilerOptions | undefined {
+    const isRawJson = [options?.target, options?.module, options?.moduleResolution, options?.jsx].some(value => typeof value === 'string');
+    return isRawJson ? convertCompilerOptionsFromJson(options, process.cwd()).options : options;
   }
 
   public Generate(): Tsoa.Metadata {
@@ -62,16 +86,7 @@ export class MetadataGenerator {
       throw new GenerateMetadataError(`[${controllers.join(', ')}] globs found 0 controllers.`);
     }
 
-    return createProgram(allGlobFiles, this.resolveCompilerOptions(this.compilerOptions));
-  }
-
-  // [namecheap] Callers (e.g. host app DefaultGenerator) pass compilerOptions as raw JSON
-  // (string values like target:'ES2020'). TypeScript's createProgram requires numeric enum
-  // values, so we normalise via convertCompilerOptionsFromJson before every createProgram call.
-  private resolveCompilerOptions(options?: CompilerOptions): CompilerOptions {
-    if (!options) return {};
-    const { options: converted } = convertCompilerOptionsFromJson(options, process.cwd());
-    return converted;
+    return createProgram(allGlobFiles, this.compilerOptions);
   }
 
   private extractNodeFromProgramSourceFiles() {
@@ -229,6 +244,23 @@ export class MetadataGenerator {
       console.warn(message);
     });
   };
+
+  /** Resolves a checker type that has no written form (e.g. an inferred return type) to tsoa metadata. */
+  public resolveType(type: Type, declaration?: Node): Tsoa.Type {
+    this.typeResolver ??= new TypeResolver(this);
+    return this.typeResolver.resolveType(type, declaration);
+  }
+
+  /** Resolves a type written in source to tsoa metadata. `declaration` supplies JSDoc and decorators. */
+  public resolveTypeNode(node: TypeNode, declaration?: Node): Tsoa.Type {
+    this.typeResolver ??= new TypeResolver(this);
+    return this.typeResolver.resolveTypeNode(node, declaration);
+  }
+
+  /** Whether a source file is one of TypeScript's own lib files (`lib.es2015.collection.d.ts`, …). */
+  public isDefaultLibrary(sourceFile: SourceFile): boolean {
+    return this.program.isSourceFileDefaultLibrary(sourceFile);
+  }
 
   public TypeChecker() {
     return this.typeChecker;

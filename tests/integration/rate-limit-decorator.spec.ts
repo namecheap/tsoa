@@ -11,7 +11,7 @@ describe('Rate Limit Decorator Integration Test', () => {
       customDecoratorProcessors: {
         RateLimitByUserId: RateLimitByUserIdProcessor,
       },
-    } as MetadataGeneratorOptions);
+    });
 
     const generatedMetadata = metadata.Generate();
 
@@ -42,7 +42,7 @@ describe('Rate Limit Decorator Integration Test', () => {
       customDecoratorProcessors: {
         RateLimitByUserIp: RateLimitByUserIpProcessor,
       },
-    } as MetadataGeneratorOptions);
+    });
 
     const generatedMetadata = metadata.Generate();
 

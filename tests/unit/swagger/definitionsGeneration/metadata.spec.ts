@@ -321,6 +321,11 @@ describe('Metadata generation', () => {
         { key: 'x-attKey7', value: { test: ['testVal', 123, true, null] } },
         { key: 'x-attKey8', value: { test: { testArray: ['testVal1', true, null, ['testVal2', 'testVal3', 123, true, null]] } } },
         { key: 'x-attKey9', value: 'identifierAttValue' },
+        { key: 'x-attKey10', value: ['testVal1', 'testVal2', 123, true, null] },
+        { key: 'x-attKey11', value: ['testVal1', 'v', 'a', 'l'] },
+        { key: 'x-attKey12', value: { '0': 1, '1': 2, '2': 3, '3': 4 } },
+        { key: 'x-attKey13', value: { '0': 'testVal1', '1': 123, '2': true, '3': null } },
+        { key: 'x-attKey14', value: { y0: 'yt0', y1: 'yt1', y2: 123, y3: true, y4: null } },
       ];
 
       expect(method.extensions).to.deep.equal(expectedExtensions);
@@ -1037,6 +1042,17 @@ describe('Metadata generation', () => {
       expect(method.responses[0].name).to.equal('200');
       expect(method.responses[0].description).to.equal(description);
     });
+
+    it('ignores empty and type-only @returns tags', () => {
+      for (const methodName of ['emptyReturnsTag', 'typeOnlyReturnsTag']) {
+        const method = controller.methods.find(m => m.name === methodName);
+        if (!method) {
+          throw new Error(`method ${methodName} not defined`);
+        }
+        expect(method.responses[0].description).to.equal('Ok');
+      }
+    });
+
     it("should not override @SuccessResponse's description even if @returns is present", () => {
       const description = 'Success Response description';
       const method = controller.methods.find(m => m.name === 'successResponseAndJsDocAnnotation');
@@ -1045,30 +1061,6 @@ describe('Metadata generation', () => {
       }
       expect(method.responses[0].name).to.equal(200);
       expect(method.responses[0].description).to.equal(description);
-    });
-  });
-
-  describe('SecurityGenerator', () => {
-    const metadataSecurityGenerator = new MetadataGenerator('./fixtures/controllers/getController.ts', undefined, undefined, undefined, undefined, undefined, undefined, {
-      securityGenerator(): Tsoa.Security[] {
-        return [
-          {
-            TestSecurity: ['TestSecurityValue'],
-          },
-        ];
-      },
-    }).Generate();
-
-    it('should delegate security generation to security generator', () => {
-      metadataSecurityGenerator.controllers.forEach(controller => {
-        controller.methods.forEach(method => {
-          expect(method.security).to.have.deep.members([
-            {
-              TestSecurity: ['TestSecurityValue'],
-            },
-          ]);
-        });
-      });
     });
   });
 
@@ -1107,6 +1099,30 @@ describe('Metadata generation', () => {
       checkNumberType(getDefault, 'integer');
       checkNumberType(getDouble, 'double');
       checkNumberType(getInteger, 'integer');
+    });
+  });
+
+  describe('SecurityGenerator', () => {
+    const metadataSecurityGenerator = new MetadataGenerator('./fixtures/controllers/getController.ts', undefined, undefined, undefined, undefined, undefined, undefined, {
+      securityGenerator(): Tsoa.Security[] {
+        return [
+          {
+            TestSecurity: ['TestSecurityValue'],
+          },
+        ];
+      },
+    }).Generate();
+
+    it('should delegate security generation to security generator', () => {
+      metadataSecurityGenerator.controllers.forEach(controller => {
+        controller.methods.forEach(method => {
+          expect(method.security).to.have.deep.members([
+            {
+              TestSecurity: ['TestSecurityValue'],
+            },
+          ]);
+        });
+      });
     });
   });
 });

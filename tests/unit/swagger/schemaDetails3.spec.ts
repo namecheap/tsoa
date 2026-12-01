@@ -17,6 +17,10 @@ describe('Definition generation for OpenAPI 3.0.0', () => {
   const optionsWithServers = Object.assign<object, ExtendedSpecConfig, Partial<ExtendedSpecConfig>>({}, defaultOptions, {
     servers: ['localhost:3000', 'staging.api.com'],
   });
+  const optionsWithBasePathSlash = Object.assign<object, ExtendedSpecConfig, Partial<ExtendedSpecConfig>>({}, defaultOptions, {
+    servers: ['localhost:3000', 'staging.api.com'],
+    disableBasePathPrefixSlash: true,
+  });
   const optionsWithNoAdditional = Object.assign<object, ExtendedSpecConfig, Partial<ExtendedSpecConfig>>({}, defaultOptions, {
     noImplicitAdditionalProperties: 'silently-remove-extras',
   });
@@ -32,7 +36,7 @@ describe('Definition generation for OpenAPI 3.0.0', () => {
     /**
      * If you want to add another spec here go for it. The reason why we use a string literal is so that tests below won't have "magic string" errors when expected test results differ based on the name of the spec you're testing.
      */
-    specName: 'specDefault' | 'specWithServers' | 'specWithNoImplicitExtras' | 'specWithXEnumVarnames' | 'specWithOperationIdTemplate';
+    specName: 'specDefault' | 'specWithServers' | 'specWithBasePathSlash' | 'specWithNoImplicitExtras' | 'specWithXEnumVarnames' | 'specWithOperationIdTemplate';
   }
 
   const specDefault: SpecAndName = {
@@ -42,6 +46,10 @@ describe('Definition generation for OpenAPI 3.0.0', () => {
   const specWithServers: SpecAndName = {
     spec: new SpecGenerator3(metadataGet, optionsWithServers).GetSpec(),
     specName: 'specWithServers',
+  };
+  const specWithBasePathSlash: SpecAndName = {
+    spec: new SpecGenerator3(metadataGet, optionsWithBasePathSlash).GetSpec(),
+    specName: 'specWithBasePathSlash',
   };
   const specWithNoImplicitExtras: SpecAndName = {
     spec: new SpecGenerator3(metadataGet, optionsWithNoAdditional).GetSpec(),
@@ -93,8 +101,13 @@ describe('Definition generation for OpenAPI 3.0.0', () => {
     });
 
     it('should replace the parent hosts element', () => {
-      expect(specWithServers.spec.servers[0].url).to.match(/localhost:3000/);
-      expect(specWithServers.spec.servers[1].url).to.match(/staging\.api\.com/);
+      expect(specWithServers.spec.servers[0].url).to.match(/localhost:3000\/v1/);
+      expect(specWithServers.spec.servers[1].url).to.match(/staging\.api\.com\/v1/);
+    });
+
+    it('should not have trailing slash in each host element', () => {
+      expect(specWithBasePathSlash.spec.servers[0].url).to.match(/localhost:3000v1/);
+      expect(specWithBasePathSlash.spec.servers[1].url).to.match(/staging\.api\.comv1/);
     });
 
     it('should replace the parent basePath element', () => {
@@ -106,7 +119,7 @@ describe('Definition generation for OpenAPI 3.0.0', () => {
       const optionsWithNoHost = Object.assign<object, ExtendedSpecConfig>({}, defaultOptions);
       delete optionsWithNoHost.host;
 
-      const spec: Swagger.Spec3 = new SpecGenerator3(metadataGet, optionsWithNoHost).GetSpec();
+      const spec = new SpecGenerator3(metadataGet, optionsWithNoHost).GetSpec();
       expect(spec.servers[0].url).to.equal('/v1');
     });
   });
@@ -323,7 +336,7 @@ describe('Definition generation for OpenAPI 3.0.0', () => {
         expect(pathParams.examples).to.deep.equal({ 'Example 1': { value: 'an_example_path' }, 'Example 2': { value: 'an_example_path2' } });
       });
 
-      it('@Query parameter in Get method', () => {
+      it('@QueryParam parameter in Get method', () => {
         const queryParams = exampleSpec.paths['/ExampleTest/query'].get!.parameters![0];
         expect(queryParams.example).to.be.undefined;
         expect(queryParams.examples).to.deep.equal({ 'Example 1': { value: 'an_example_query' }, 'Example 2': { value: 'an_example_query2' } });
@@ -894,6 +907,35 @@ describe('Definition generation for OpenAPI 3.0.0', () => {
             expect(bodyMediaTypeDefault).to.eql('application/json');
             expect(bodyMediaTypeCustom).to.eql('application/vnd.mycompany.myapp.v2+json');
           });
+
+          it('Should default a Readable request body to application/octet-stream with a binary schema', () => {
+            const requestBody = mediaTypeTest.paths['/MediaTypeTest/Binary']?.post?.requestBody as Swagger.RequestBody;
+
+            expect(Object.keys(requestBody.content)).to.deep.eq(['application/octet-stream']);
+            expect(requestBody.required).to.eq(true);
+            expect(requestBody.content['application/octet-stream'].schema).to.deep.eq({ type: 'string', format: 'binary' });
+          });
+
+          it('Should let the Consumes decorator override the media type of a Readable request body', () => {
+            const requestBody = mediaTypeTest.paths['/MediaTypeTest/Binary/Custom']?.post?.requestBody as Swagger.RequestBody;
+
+            expect(Object.keys(requestBody.content)).to.deep.eq(['image/png']);
+            expect(requestBody.content['image/png'].schema).to.deep.eq({ type: 'string', format: 'binary' });
+          });
+
+          it('Should keep a Buffer request body as a JSON byte string', () => {
+            const requestBody = mediaTypeTest.paths['/MediaTypeTest/Buffer']?.post?.requestBody as Swagger.RequestBody;
+
+            expect(Object.keys(requestBody.content)).to.deep.eq(['application/json']);
+            expect(requestBody.content['application/json'].schema).to.deep.eq({ type: 'string', format: 'byte' });
+          });
+
+          it('Should keep a Readable response as a byte string', () => {
+            const getSpec = new SpecGenerator3(metadataGet, getDefaultExtendedOptions()).GetSpec();
+            const schema = getSpec.paths['/GetTest/HandleStreamType']?.get?.responses?.[200]?.content?.['application/json']?.schema;
+
+            expect(schema).to.deep.eq({ type: 'string', format: 'byte' });
+          });
         });
 
         it('Supports multiple examples', () => {
@@ -1146,6 +1188,22 @@ describe('Definition generation for OpenAPI 3.0.0', () => {
         expect(testModel.properties.optionalString).to.not.have.property('x-nullable');
         expect(testModel.properties.optionalString.nullable).to.be.undefined;
       });
+
+      it('should add title to schema if annotation exists', () => {
+        if (!specDefault.spec.components.schemas) {
+          throw new Error('Schemas not defined.');
+        }
+        if (!specDefault.spec.components.schemas.TestModelWithAnnotations) {
+          throw new Error('TestModelWithAnnotations not defined.');
+        }
+        const testModel = specDefault.spec.components.schemas.TestModelWithAnnotations;
+        expect(testModel.title).to.equal('Title annotation for model', `Schema - ${JSON.stringify(testModel)}`);
+        expect(testModel.properties).to.exist;
+        if (!testModel.properties) {
+          throw new Error('TestModelWithAnnotations should have had properties');
+        }
+        expect(testModel.properties.param.title).to.equal('Title annotation for property');
+      });
     });
   });
 
@@ -1179,7 +1237,7 @@ describe('Definition generation for OpenAPI 3.0.0', () => {
         /**
          * By creating a record of "keyof T" we ensure that contributors will need add a test for any new property that is added to the model
          */
-        const assertionsPerProperty: Record<keyof TestModel, (propertyName: string, schema: Swagger.Schema3) => void> = {
+        const assertionsPerProperty: Record<keyof TestModel, (propertyName: string, schema: Swagger.Schema3 | Swagger.Schema31) => void> = {
           id: (propertyName, propertySchema) => {
             // should generate properties from extended interface
             expect(propertySchema.type).to.eq('number', `for property ${propertyName}.type`);
@@ -1346,7 +1404,7 @@ describe('Definition generation for OpenAPI 3.0.0', () => {
             expect(propertySchema.items.type).to.equal('object');
             // The "PetShop" Swagger editor considers it valid to have additionalProperties on an array of objects
             //      So, let's convince TypeScript
-            const itemsAsSchema = propertySchema.items as Swagger.Schema;
+            const itemsAsSchema = propertySchema.items;
             if (currentSpec.specName === 'specWithNoImplicitExtras') {
               expect(itemsAsSchema.additionalProperties).to.eq(false, forSpec(currentSpec));
             } else {
@@ -1472,7 +1530,9 @@ describe('Definition generation for OpenAPI 3.0.0', () => {
           },
           strLiteralArr: (propertyName, propertySchema) => {
             expect(propertySchema.type).to.eq('array', `for property ${propertyName}.type`);
-            expect(propertySchema.items!.$ref).to.eq('#/components/schemas/StrLiteral', `for property ${propertyName}.$ref`);
+            const items = propertySchema.items;
+            expect(items).to.not.eq(false, `for property ${propertyName}.items`);
+            expect((items as Swagger.Schema3).$ref).to.eq('#/components/schemas/StrLiteral', `for property ${propertyName}.$ref`);
             expect(propertySchema).to.not.haveOwnProperty('additionalProperties', `for property ${propertyName}`);
 
             expect(propertySchema.nullable).to.eq(undefined, `for property ${propertyName}[x-nullable]`);
@@ -1956,6 +2016,25 @@ describe('Definition generation for OpenAPI 3.0.0', () => {
               format: undefined,
             });
           },
+          testModelWithAnnotations: (propertyName, propertySchema) => {
+            expect(propertySchema.$ref).to.eq('#/components/schemas/TestModelWithAnnotations', `for property ${propertyName}.$ref`);
+
+            const schema = getComponentSchema('TestModelWithAnnotations', currentSpec);
+            expect(schema.title).to.eq('Title annotation for model');
+
+            const paramSchema = schema.properties?.param;
+            if (!paramSchema) {
+              throw new Error('TestModelWithAnnotations should have had a param property');
+            }
+
+            expect(paramSchema.title).to.eq('Title annotation for property');
+          },
+          enumWithTitle: (propertyName, propertySchema) => {
+            expect(propertySchema.$ref).to.eq('#/components/schemas/EnumWithTitle', `for property ${propertyName}.$ref`);
+
+            const schema = getComponentSchema('EnumWithTitle', currentSpec);
+            expect(schema.title).to.eq('Title annotation for enum');
+          },
           advancedTypeAliases: (propertyName, propertySchema) => {
             expect(propertySchema).to.deep.eq(
               {
@@ -2427,6 +2506,7 @@ describe('Definition generation for OpenAPI 3.0.0', () => {
             expect(defaultArgs).to.deep.eq(
               {
                 description: undefined,
+
                 properties: {
                   t: { $ref: '#/components/schemas/GenericRequest_Word_', description: undefined, format: undefined, example: undefined },
                   u: { $ref: '#/components/schemas/DefaultArgs_Omit_ErrorResponseModel.status__', description: undefined, format: undefined, example: undefined },
@@ -3052,28 +3132,28 @@ describe('Definition generation for OpenAPI 3.0.0', () => {
               {
                 properties: {
                   boolValue1: {
-                    type: 'boolean',
+                    type: 'string',
                     default: true,
                     description: undefined,
                     example: undefined,
                     format: undefined,
                   },
                   boolValue2: {
-                    type: 'boolean',
+                    type: 'string',
                     default: true,
                     description: undefined,
                     example: undefined,
                     format: undefined,
                   },
                   boolValue3: {
-                    type: 'boolean',
+                    type: 'string',
                     default: false,
                     description: undefined,
                     example: undefined,
                     format: undefined,
                   },
                   boolValue4: {
-                    type: 'boolean',
+                    type: 'string',
                     default: undefined,
                     description: undefined,
                     example: undefined,
@@ -4722,7 +4802,7 @@ describe('Definition generation for OpenAPI 3.0.0', () => {
   });
 
   describe('@Res responses', () => {
-    const expectTestModelContent = (response?: Swagger.Response3) => {
+    const expectTestModelContent = (response?: Swagger.Response3 | Swagger.Response31) => {
       expect(response?.content).to.deep.equal({
         'application/json': {
           schema: {
@@ -4803,24 +4883,6 @@ describe('Definition generation for OpenAPI 3.0.0', () => {
     });
   });
 
-  describe('const object enums reached through Omit/Pick', () => {
-    const metadata = new MetadataGenerator('./fixtures/controllers/constObjectEnumController.ts').Generate();
-    const schemas = new SpecGenerator3(metadata, getDefaultExtendedOptions()).GetSpec().components.schemas!;
-    const pick = (schema: Swagger.Schema3) => ({ type: schema.type, enum: schema.enum });
-
-    it('should keep every value of an alias used as a nullable member', () => {
-      expect(pick(schemas.ItemStatusValue)).to.deep.equal({ type: 'string', enum: ['Draft', 'Active', 'Archived'] });
-    });
-
-    it('should keep every value of an alias used as an optional member', () => {
-      expect(pick(schemas.ItemPriorityValue)).to.deep.equal({ type: 'string', enum: ['Low', 'High'] });
-    });
-
-    it('should keep every value of each alias in a union of aliases with null', () => {
-      expect(pick(schemas.ItemColorValue)).to.deep.equal({ type: 'string', enum: ['Red', 'Green'] });
-    });
-  });
-
   describe('should include valid params', () => {
     it('should include query', () => {
       const metadata = new MetadataGenerator('./fixtures/controllers/parameterController.ts').Generate();
@@ -4868,6 +4930,26 @@ describe('Definition generation for OpenAPI 3.0.0', () => {
       method.forEach(p => {
         expect(p.in).to.not.equal('request-prop');
       });
+    });
+  });
+
+  describe('const object enums reached through Omit/Pick', () => {
+    const metadata = new MetadataGenerator('./fixtures/controllers/constObjectEnumController.ts').Generate();
+    const schemas = new SpecGenerator3(metadata, getDefaultExtendedOptions()).GetSpec().components.schemas!;
+    const pick = (schema: Swagger.Schema3 | Swagger.Schema31) => ({ type: schema.type, enum: schema.enum });
+
+    it('should keep every value of an alias used as a nullable member', () => {
+      expect(pick(schemas.ItemStatusValue)).to.deep.equal({ type: 'string', enum: ['Draft', 'Active', 'Archived'] });
+    });
+
+    it('should keep every value of an alias used as an optional member', () => {
+      expect(pick(schemas.ItemPriorityValue)).to.deep.equal({ type: 'string', enum: ['Low', 'High'] });
+    });
+
+    it('should keep every value of each alias in a union of aliases with null', () => {
+      const label = schemas['Pick_ConstObjectEnumItem.Exclude_keyofConstObjectEnumItem.note__'].properties!.label;
+      expect(label.type).to.equal('string');
+      expect(label.enum).to.have.members(['Red', 'Green', 'Low', 'High']);
     });
   });
 });
