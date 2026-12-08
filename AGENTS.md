@@ -77,4 +77,6 @@ These fork-only features were removed. Do not bring them back on an upstream mer
 
 The fork was merged with upstream `7.0.0-rc.0` (2026-12-01). Upstream supports TypeScript 6 itself and replaced `typeResolver.ts` and the `transformer/` directory with `metadataGeneration/typeResolver/`, so the earlier Namecheap TypeScript 6 patches in the type resolver and `specGenerator2.ts` were dropped. The fork carries only the package rename and the `initializer-value.ts` change above. `tests/fixtures/controllers/constObjectEnumController.ts` keeps a regression test for const-object enums reached through `Omit`/`Pick`.
 
+Releases use Changesets (see `.changeset/README.md` and `.github/workflows/release.yml`). The root `package.json` keeps upstream's `bump` and `deploy` scripts untouched, and adds `changeset` and `version-packages` after them. Do not release with `bump` or `deploy`: they push a version to `master` and publish from a local machine.
+
 When merging upstream again: take the upstream tree, replace `@tsoa/runtime` and `@tsoa/cli` with `@namecheap/tsoa-runtime` and `@namecheap/tsoa-cli` in every file except `yarn.lock`, rename the `tsoa` package to `@namecheap/tsoa`, and re-apply the `initializer-value.ts` change.

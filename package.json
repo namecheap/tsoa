@@ -41,10 +41,13 @@
     "lint:fix": "yarn run eslint --ext .ts --fix",
     "watch": "lerna run watch",
     "lerna": "lerna",
-    "typedocs": "typedoc --options ./typedoc.json"
+    "typedocs": "typedoc --options ./typedoc.json",
+    "changeset": "changeset",
+    "version-packages": "changeset version && node .changeset/sync-lerna-version.js"
   },
   "dependencies": {},
   "devDependencies": {
+    "@changesets/cli": "^2.31.1",
     "@typescript-eslint/eslint-plugin": "^8.69.0",
     "@typescript-eslint/parser": "^8.69.0",
     "eslint": "^8.57.1",
