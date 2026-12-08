@@ -1,7 +1,6 @@
 import { Config, Tsoa } from '@namecheap/tsoa-runtime';
 import { minimatch } from 'minimatch';
 import {
-  convertCompilerOptionsFromJson,
   createProgram,
   forEachChild,
   isClassDeclaration,
@@ -19,19 +18,10 @@ import { importClassesFromDirectories } from '../utils/importClassesFromDirector
 import { ControllerGenerator } from './controllerGenerator';
 import { GenerateMetadataError } from './exceptions';
 import { TypeResolver } from './typeResolver/typeResolver';
-import { SecurityGenerator } from './securityGenerator';
-import { NodeDecoratorProcessor } from './types/nodeDecoratorProcessor';
-
-export interface MetadataGeneratorOptions {
-  securityGenerator?: SecurityGenerator;
-  customDecoratorProcessors?: Record<string, NodeDecoratorProcessor>;
-}
 
 export class MetadataGenerator {
   public readonly controllerNodes = new Array<ClassDeclaration>();
   public readonly typeChecker: TypeChecker;
-  public readonly securityGenerator: SecurityGenerator | undefined;
-  public readonly customDecoratorProcessors: Record<string, NodeDecoratorProcessor> | undefined;
   private readonly program: Program;
   private referenceTypeMap: Tsoa.ReferenceTypeMap = {};
   private modelDefinitionPosMap: { [name: string]: Array<{ fileName: string; pos: number }> } = {};
@@ -47,23 +37,10 @@ export class MetadataGenerator {
     private readonly rootSecurity: Tsoa.Security[] = [],
     public readonly defaultNumberType: NonNullable<Config['defaultNumberType']> = 'double',
     esm = false,
-    generatorOptions?: MetadataGeneratorOptions,
   ) {
-    compilerOptions = this.resolveCompilerOptions(compilerOptions);
     this.compilerOptions = { ...compilerOptions, strictNullChecks: compilerOptions?.strictNullChecks ?? compilerOptions?.strict ?? false };
     this.program = controllers ? this.setProgramToDynamicControllersFiles(controllers, esm) : createProgram([entryFile], this.compilerOptions);
     this.typeChecker = this.program.getTypeChecker();
-
-    this.securityGenerator = generatorOptions?.securityGenerator;
-    this.customDecoratorProcessors = generatorOptions?.customDecoratorProcessors;
-  }
-
-  // [namecheap] Host apps construct MetadataGenerator with compilerOptions as raw JSON
-  // (string values like target: 'ES2020'), while createProgram needs the numeric enum values.
-  // Options the CLI already parsed from tsconfig carry numbers and are left as they are.
-  private resolveCompilerOptions(options?: CompilerOptions): CompilerOptions | undefined {
-    const isRawJson = [options?.target, options?.module, options?.moduleResolution, options?.jsx].some(value => typeof value === 'string');
-    return isRawJson ? convertCompilerOptionsFromJson(options, process.cwd()).options : options;
   }
 
   public Generate(): Tsoa.Metadata {

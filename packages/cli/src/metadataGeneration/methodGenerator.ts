@@ -11,7 +11,6 @@ import { ParameterGenerator } from './parameterGenerator';
 import { Tsoa } from '@namecheap/tsoa-runtime';
 import { hasBinaryBody } from '../utils/internalTypeGuards';
 import { getHeaderType } from '../utils/headerTypeHelpers';
-import { DecoratorProcessorContext } from './types/nodeDecoratorProcessor';
 
 type HttpMethod = Tsoa.Method['method'];
 const httpMethods: readonly HttpMethod[] = ['options', 'get', 'post', 'put', 'patch', 'delete', 'head', 'query'];
@@ -51,7 +50,7 @@ export class MethodGenerator {
     const additionalResponses = parameters.filter((p): p is Tsoa.ResParameter => p.in === 'res');
     responses.push(...additionalResponses);
 
-    const methodMetadata: Tsoa.Method = {
+    return {
       extensions: this.getExtensions(),
       deprecated: this.getIsDeprecated(),
       description: getJSDocDescription(this.node),
@@ -70,10 +69,6 @@ export class MethodGenerator {
       tags: this.getTags(),
       type,
     };
-
-    this.processCustomDecorators(methodMetadata);
-
-    return methodMetadata;
   }
 
   private resolveReturnType(): Tsoa.Type {
@@ -337,10 +332,6 @@ export class MethodGenerator {
   }
 
   private getSecurity(): Tsoa.Security[] {
-    if (this.current.securityGenerator) {
-      return this.current.securityGenerator(this.node, this.current.typeChecker, this.parentSecurity);
-    }
-
     const noSecurityDecorators = this.getDecoratorsByIdentifier(this.node, 'NoSecurity');
     const securityDecorators = this.getDecoratorsByIdentifier(this.node, 'Security');
 
@@ -391,27 +382,5 @@ export class MethodGenerator {
       return [produces];
     }
     return;
-  }
-
-  private processCustomDecorators(methodMetadata: Tsoa.Method): void {
-    if (!this.current.customDecoratorProcessors) {
-      return;
-    }
-
-    for (const [decoratorName, processor] of Object.entries(this.current.customDecoratorProcessors)) {
-      const decorators = getDecorators(this.node, identifier => identifier.text === decoratorName);
-
-      for (const decorator of decorators) {
-        try {
-          const context: DecoratorProcessorContext = {
-            methodObject: methodMetadata,
-            decoratorArguments: getDecoratorValues(decorator, this.current.typeChecker),
-          };
-          processor(context);
-        } catch (error) {
-          throw new GenerateMetadataError(`Error in custom decorator processor for '${decoratorName}'`, this.node);
-        }
-      }
-    }
   }
 }

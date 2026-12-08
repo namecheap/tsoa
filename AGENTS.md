@@ -53,36 +53,7 @@ It has no dependency on the CLI or TypeScript compiler API.
 
 ## Namecheap-Specific Source Code Changes
 
-### 1. Pluggable Security Hook
-
-**Files:** `packages/cli/src/metadataGeneration/metadataGenerator.ts`, `controllerGenerator.ts`, `methodGenerator.ts`, `securityGenerator.ts`
-
-Added `MetadataGeneratorOptions` (the last constructor argument of `MetadataGenerator`) with an optional `securityGenerator` callback:
-
-```ts
-type SecurityGenerator = (node: ClassDeclaration | MethodDeclaration, typeChecker: TypeChecker, inheritedSecurities?: Tsoa.Security[]) => Tsoa.Security[]
-```
-
-When provided, both `ControllerGenerator.getSecurity()` and `MethodGenerator.getSecurity()` short-circuit to call it instead of reading `@Security` / `@NoSecurity` decorators. Lets callers implement custom security extraction logic entirely from outside tsoa.
-
----
-
-### 2. Custom Decorator Extension System (NodeDecoratorProcessor)
-
-**Files:** `packages/cli/src/metadataGeneration/methodGenerator.ts`, `packages/cli/src/metadataGeneration/types/nodeDecoratorProcessor.ts`
-
-Added `customDecoratorProcessors: Record<string, NodeDecoratorProcessor>` to `MetadataGeneratorOptions`. After building method metadata, `MethodGenerator` loops over registered processors, finds matching decorators on the AST node, and calls:
-
-```ts
-interface DecoratorProcessorContext { methodObject: Tsoa.Method; decoratorArguments: any[] }
-type NodeDecoratorProcessor = (context: DecoratorProcessorContext) => void
-```
-
-The processor mutates `methodObject` in-place (e.g. pushing to `extensions` for OpenAPI `x-*` fields). Errors include the AST node in `GenerateMetadataError` for better diagnostics. Decorator arguments are resolved via `getInitializerValue` in `initializer-value.ts`.
-
----
-
-### 3. Decorator Argument Resolution in `initializer-value.ts`
+### Decorator Argument Resolution in `initializer-value.ts`
 
 **File:** `packages/cli/src/metadataGeneration/initializer-value.ts`
 
@@ -91,20 +62,19 @@ Extended `getInitializerValue` to handle two more expression forms when reading 
 - **`as const` / type assertions** — handles `AsExpression` (`x as const`), unwrapping it to evaluate the inner expression
 - **Arithmetic expressions** — handles `BinaryExpression` for `*` and `/` operators (e.g. `15 * 60` evaluates to `900`)
 
-Named imports (`import { cfg } from './x'; @Dec(cfg)`) are resolved by upstream code.
+Named imports (`import { cfg } from './x'; @Dec(cfg)`) are resolved by upstream code. `tests/unit/metadataGeneration/initializerValue.spec.ts` covers both forms.
 
----
+### Removed in 7.x
 
-### 4. Raw `compilerOptions` Normalisation
+These fork-only features were removed. Do not bring them back on an upstream merge:
 
-**File:** `packages/cli/src/metadataGeneration/metadataGenerator.ts`
-
-`resolveCompilerOptions()` runs raw JSON options (string values such as `target: 'ES2020'`, as host apps pass them) through `convertCompilerOptionsFromJson` before `createProgram`, which requires numeric enum values. Options that already carry numbers, such as the ones the CLI parses from tsconfig with `validateCompilerOptions`, are left as they are.
+- The `securityGenerator` and `customDecoratorProcessors` options of `MetadataGenerator`. A caller applies the same logic to the metadata that `Generate()` returns.
+- Conversion of raw JSON `compilerOptions` (`target: 'ES2020'`). `MetadataGenerator` takes parsed options, as upstream does. A caller that holds raw JSON converts it with `ts.convertCompilerOptionsFromJson` first.
 
 ---
 
 ## Upstream Sync
 
-The fork was merged with upstream `7.0.0-rc.0` (2026-12-01). Upstream supports TypeScript 6 itself and replaced `typeResolver.ts` and the `transformer/` directory with `metadataGeneration/typeResolver/`, so the earlier Namecheap TypeScript 6 patches in the type resolver and `specGenerator2.ts` were dropped. The fork carries only the package rename and the four changes above. `tests/fixtures/controllers/constObjectEnumController.ts` keeps a regression test for const-object enums reached through `Omit`/`Pick`.
+The fork was merged with upstream `7.0.0-rc.0` (2026-12-01). Upstream supports TypeScript 6 itself and replaced `typeResolver.ts` and the `transformer/` directory with `metadataGeneration/typeResolver/`, so the earlier Namecheap TypeScript 6 patches in the type resolver and `specGenerator2.ts` were dropped. The fork carries only the package rename and the `initializer-value.ts` change above. `tests/fixtures/controllers/constObjectEnumController.ts` keeps a regression test for const-object enums reached through `Omit`/`Pick`.
 
-When merging upstream again: take the upstream tree, replace `@tsoa/runtime` and `@tsoa/cli` with `@namecheap/tsoa-runtime` and `@namecheap/tsoa-cli` in every file except `yarn.lock`, rename the `tsoa` package to `@namecheap/tsoa`, and re-apply the changes above.
+When merging upstream again: take the upstream tree, replace `@tsoa/runtime` and `@tsoa/cli` with `@namecheap/tsoa-runtime` and `@namecheap/tsoa-cli` in every file except `yarn.lock`, rename the `tsoa` package to `@namecheap/tsoa`, and re-apply the `initializer-value.ts` change.

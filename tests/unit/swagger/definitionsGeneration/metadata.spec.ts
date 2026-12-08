@@ -1101,28 +1101,4 @@ describe('Metadata generation', () => {
       checkNumberType(getInteger, 'integer');
     });
   });
-
-  describe('SecurityGenerator', () => {
-    const metadataSecurityGenerator = new MetadataGenerator('./fixtures/controllers/getController.ts', undefined, undefined, undefined, undefined, undefined, undefined, {
-      securityGenerator(): Tsoa.Security[] {
-        return [
-          {
-            TestSecurity: ['TestSecurityValue'],
-          },
-        ];
-      },
-    }).Generate();
-
-    it('should delegate security generation to security generator', () => {
-      metadataSecurityGenerator.controllers.forEach(controller => {
-        controller.methods.forEach(method => {
-          expect(method.security).to.have.deep.members([
-            {
-              TestSecurity: ['TestSecurityValue'],
-            },
-          ]);
-        });
-      });
-    });
-  });
 });
