@@ -71,10 +71,13 @@ jobs:
         shell: bash
         run: |
           # A changeset is pending until `changeset version` consumed it. In prerelease
-          # mode the consumed files stay in the folder and pre.json lists them.
+          # mode the consumed files stay in the folder and pre.json lists them. After
+          # `changeset pre exit` (mode "exit") they all count again: the next version
+          # run turns them into the stable release. changesets/action reads it the same way.
           pending=$(node -p "
             const fs = require('node:fs');
-            const consumed = fs.existsSync('.changeset/pre.json') ? JSON.parse(fs.readFileSync('.changeset/pre.json', 'utf8')).changesets : [];
+            const pre = fs.existsSync('.changeset/pre.json') ? JSON.parse(fs.readFileSync('.changeset/pre.json', 'utf8')) : undefined;
+            const consumed = pre && pre.mode === 'pre' ? pre.changesets : [];
             fs.readdirSync('.changeset')
               .filter(file => file.endsWith('.md') && file !== 'README.md')
               .map(file => file.slice(0, -3))

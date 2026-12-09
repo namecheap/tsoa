@@ -114,7 +114,8 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/lukeautry/tsoa.git"
+    "url": "https://github.com/namecheap/tsoa.git",
+    "directory": "packages/runtime"
   },
   "bugs": {
     "url": "https://github.com/lukeautry/tsoa/issues"

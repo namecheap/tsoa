@@ -79,4 +79,4 @@ The fork was merged with upstream `7.0.0-rc.0` (2026-12-01). Upstream supports T
 
 Releases use Changesets (see `.changeset/README.md` and `.github/workflows/release.yml`). The root `package.json` keeps upstream's `bump` and `deploy` scripts untouched, and adds `changeset` and `version-packages` after them. Do not release with `bump` or `deploy`: they push a version to `master` and publish from a local machine.
 
-When merging upstream again: take the upstream tree, replace `@tsoa/runtime` and `@tsoa/cli` with `@namecheap/tsoa-runtime` and `@namecheap/tsoa-cli` in every file except `yarn.lock`, rename the `tsoa` package to `@namecheap/tsoa`, and re-apply the `initializer-value.ts` change.
+When merging upstream again: take the upstream tree, replace `@tsoa/runtime` and `@tsoa/cli` with `@namecheap/tsoa-runtime` and `@namecheap/tsoa-cli` in every file except `yarn.lock`, rename the `tsoa` package to `@namecheap/tsoa`, keep `repository` in the three package manifests pointing at `namecheap/tsoa` (npm trusted publishing rejects a package whose `repository.url` is not the publishing repo), and re-apply the `initializer-value.ts` change.
