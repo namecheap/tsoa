@@ -53,66 +53,30 @@ It has no dependency on the CLI or TypeScript compiler API.
 
 ## Namecheap-Specific Source Code Changes
 
-### 1. Pluggable Security Hook
-
-**Files:** `packages/cli/src/metadataGeneration/metadataGenerator.ts`, `controllerGenerator.ts`, `methodGenerator.ts`, `securityGenerator.ts`
-
-Added `MetadataGeneratorOptions` with an optional `securityGenerator` callback:
-
-```ts
-type SecurityGenerator = (node: ClassDeclaration | MethodDeclaration, typeChecker: TypeChecker, inheritedSecurities?: Tsoa.Security[]) => Tsoa.Security[]
-```
-
-When provided, both `ControllerGenerator.getSecurity()` and `MethodGenerator.getSecurity()` short-circuit to call it instead of reading `@Security` / `@NoSecurity` decorators. Lets callers implement custom security extraction logic entirely from outside tsoa.
-
----
-
-### 2. Custom Decorator Extension System (NodeDecoratorProcessor)
-
-**Files:** `packages/cli/src/metadataGeneration/methodGenerator.ts`, `packages/cli/src/metadataGeneration/types/nodeDecoratorProcessor.ts`
-
-Added `customDecoratorProcessors: Record<string, NodeDecoratorProcessor>` to `MetadataGeneratorOptions`. After building method metadata, `MethodGenerator` loops over registered processors, finds matching decorators on the AST node, and calls:
-
-```ts
-interface DecoratorProcessorContext { methodObject: Tsoa.Method; decoratorArguments: any[] }
-type NodeDecoratorProcessor = (context: DecoratorProcessorContext) => void
-```
-
-The processor mutates `methodObject` in-place (e.g. pushing to `extensions` for OpenAPI `x-*` fields). Errors include the AST node in `GenerateMetadataError` for better diagnostics. Decorator arguments are resolved via `getInitializerValue` in `initializer-value.ts`.
-
----
-
-### 3. Decorator Argument Resolution in `initializer-value.ts`
+### Decorator Argument Resolution in `initializer-value.ts`
 
 **File:** `packages/cli/src/metadataGeneration/initializer-value.ts`
 
-Extended `getInitializerValue` to handle more expression forms when reading decorator arguments at compile time:
+Extended `getInitializerValue` to handle two more expression forms when reading decorator arguments at compile time:
 
-- **Named import aliases** (`import { cfg } from './x'; @Dec(cfg)`) — follows the import alias chain via `getAliasedSymbol`
 - **`as const` / type assertions** — handles `AsExpression` (`x as const`), unwrapping it to evaluate the inner expression
 - **Arithmetic expressions** — handles `BinaryExpression` for `*` and `/` operators (e.g. `15 * 60` evaluates to `900`)
-- **`ImportSpecifier`** — refactored into a shared `getImportSpecifierValue` helper to avoid duplication
+
+Named imports (`import { cfg } from './x'; @Dec(cfg)`) are resolved by upstream code. `tests/unit/metadataGeneration/initializerValue.spec.ts` covers both forms.
+
+### Removed in 7.x
+
+These fork-only features were removed. Do not bring them back on an upstream merge:
+
+- The `securityGenerator` and `customDecoratorProcessors` options of `MetadataGenerator`. A caller applies the same logic to the metadata that `Generate()` returns.
+- Conversion of raw JSON `compilerOptions` (`target: 'ES2020'`). `MetadataGenerator` takes parsed options, as upstream does. A caller that holds raw JSON converts it with `ts.convertCompilerOptionsFromJson` first.
 
 ---
 
-### 4. TypeScript v6 Compatibility
+## Upstream Sync
 
-**Files:** `packages/cli/src/metadataGeneration/typeResolver.ts`, `packages/cli/src/swagger/specGenerator2.ts`, `packages/cli/src/metadataGeneration/metadataGenerator.ts`
+The fork was merged with upstream `7.0.0-rc.0` (2026-12-01). Upstream supports TypeScript 6 itself and replaced `typeResolver.ts` and the `transformer/` directory with `metadataGeneration/typeResolver/`, so the earlier Namecheap TypeScript 6 patches in the type resolver and `specGenerator2.ts` were dropped. The fork carries only the package rename and the `initializer-value.ts` change above. `tests/fixtures/controllers/constObjectEnumController.ts` keeps a regression test for const-object enums reached through `Omit`/`Pick`.
 
-#### `typeResolver.ts`
+Releases use Changesets (see `.changeset/README.md` and `.github/workflows/release.yml`). The root `package.json` keeps upstream's `bump` and `deploy` scripts untouched, and adds `changeset` and `version-packages` after them. Do not release with `bump` or `deploy`: they push a version to `master` and publish from a local machine.
 
-- **`getTypeOfSymbol` instead of `getTypeOfSymbolAtLocation`** — TS v6 removed `getTypeOfSymbolAtLocation`; replaced with `getTypeOfSymbol` when resolving object property types.
-- **Optional property `undefined` stripping** — TS v6's `getTypeOfSymbol` includes `undefined` in the returned union for optional properties. The code now strips it before calling `typeToTypeNode`, so optional enum properties don't fall through the union path.
-- **Synthetic union member matching** — When a union `TypeNode` has `pos === -1` (synthetic, produced by `typeToTypeNode`), member order may differ from the semantic union's `.types`. Members are now matched by `TypeFlags` (Undefined / Null / other) instead of position. The semantic union is flattened (`Alias | null` is `'a' | 'b' | null`), so the single non-nullish member gets `getNonNullableType(referencer)` (all of the alias's values), and when there are several non-nullish members none of them gets a referencer (as upstream). Picking one constituent made an alias first reached through `Omit`/`Pick` publish with one enum value, cached for the whole spec.
-- **`SymbolFlags.TypeParameter` fix** — `symbol.getFlags()` returns `SymbolFlags`, not `TypeFlags`; corrected the flag constant used for generic `keyof T` detection.
-- **`isMappedTypeNode` guard** — When resolving indexed access types, skip following `symbol.valueDeclaration.type` if the declaration is a mapped type node; TS v6 can produce mapped type declarations where the `.type` doesn't resolve correctly.
-- **Built-in declaration filter** — The filter that drops declarations inside `node_modules/typescript` (to exclude lib types) now only applies when it leaves at least one declaration. TS v6 ships built-ins like `Error` with all declarations inside its own lib files, so the old filter would drop everything.
-- **`this.referencer` fallback for synthetic type aliases** — When resolving a type alias on a synthetic `TypeNode` (`pos === -1`), the referencer is now `this.referencer` instead of `undefined`, preserving context through the synthetic node boundary.
-
-#### `specGenerator2.ts`
-
-- **`T | undefined` collapsing** — When a union reduces to a single non-undefined type (i.e. `T | undefined`), the underlying type is returned directly instead of generating a Swagger union. Optionality is expressed via the `required` array, not the type.
-
-#### `metadataGenerator.ts`
-
-- **Raw `compilerOptions` normalisation** — Added `resolveCompilerOptions()` which runs options through `convertCompilerOptionsFromJson` before every `createProgram` call. Callers (e.g. host apps) often pass string values (`target: 'ES2020'`) from JSON config; TypeScript's `createProgram` requires numeric enum values.
+When merging upstream again: take the upstream tree, replace `@tsoa/runtime` and `@tsoa/cli` with `@namecheap/tsoa-runtime` and `@namecheap/tsoa-cli` in every file except `yarn.lock`, rename the `tsoa` package to `@namecheap/tsoa`, keep `repository` in the three package manifests pointing at `namecheap/tsoa` (npm trusted publishing rejects a package whose `repository.url` is not the publishing repo), and re-apply the `initializer-value.ts` change.

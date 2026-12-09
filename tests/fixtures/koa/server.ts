@@ -9,6 +9,7 @@ import '../controllers/headController';
 import '../controllers/patchController';
 import '../controllers/postController';
 import '../controllers/putController';
+import '../controllers/queryMethodController';
 
 import '../controllers/methodController';
 import '../controllers/mediaTypeController';
@@ -29,7 +30,7 @@ app.use(bodyParser());
 
 const router = new KoaRouter();
 
-(RegisterRoutes as (router: KoaRouter) => void)(router);
+RegisterRoutes(router);
 
 // It's important that this come after the main routes are registered
 app.use(async (context, next) => {
@@ -39,6 +40,13 @@ app.use(async (context, next) => {
     context.status = err.status || 500;
     context.body = err.message || 'An error occurred during the request.';
   }
+});
+
+app.use(async (context, next) => {
+  if (context.query.earlierStatus) {
+    context.status = Number(context.query.earlierStatus);
+  }
+  await next();
 });
 
 app.use(router.routes()).use(router.allowedMethods());

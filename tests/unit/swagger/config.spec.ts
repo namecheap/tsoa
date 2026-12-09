@@ -62,10 +62,10 @@ describe('Configuration', () => {
       });
     });
 
-    it('should set the default Spec version 2 when not specified', done => {
+    it('should set the default Spec version 3.1 when not specified', done => {
       const config: Config = getDefaultOptions('some/output/directory', 'tsoa.json');
       validateSpecConfig(config).then((configResult: ExtendedSpecConfig) => {
-        expect(configResult.specVersion).to.equal(2);
+        expect(configResult.specVersion).to.equal(3.1);
         done();
       });
     });
@@ -79,7 +79,7 @@ describe('Configuration', () => {
           throw new Error('Should not get here, expecting error regarding unsupported Spec version');
         },
         err => {
-          expect(err.message).to.equal('Unsupported Spec version.');
+          expect(err.message).to.equal('Unsupported Spec version: -2.');
           done();
         },
       );

@@ -54,7 +54,7 @@ export class KoaTemplateService extends TemplateService<KoaApiHandlerParameters,
     const { args, context, next } = params;
 
     const errorFields: FieldErrors = {};
-    const values = Object.values(args).map(param => {
+    const values = this.getParameters(args).map(param => {
       const name = param.name;
       switch (param.in) {
         case 'request':
@@ -73,17 +73,32 @@ export class KoaTemplateService extends TemplateService<KoaApiHandlerParameters,
         case 'header':
           return this.validationService.ValidateParam(param, context.request.headers[name], name, errorFields, false, undefined);
         case 'body': {
+          if (param.dataType === 'binary') {
+            if (!context.req.readableEnded) return context.req;
+            errorFields[name] = { message: 'request body was already consumed by a body parser' };
+            return undefined;
+          }
           const descriptor = Object.getOwnPropertyDescriptor(context.request, 'body');
           const value = descriptor ? descriptor.value : undefined;
-          return this.validationService.ValidateParam(param, value, name, errorFields, true, undefined);
+          const bodyFieldErrors: FieldErrors = {};
+          const result = this.validationService.ValidateParam(param, value, name, bodyFieldErrors, true, undefined);
+          Object.keys(bodyFieldErrors).forEach((key) => {
+            errorFields[key] = { message: bodyFieldErrors[key].message }
+          });
+          return result;
         }
         case 'body-prop': {
           const descriptor = Object.getOwnPropertyDescriptor(context.request, 'body');
           const value = descriptor ? descriptor.value[name] : undefined;
-          return this.validationService.ValidateParam(param, value, name, errorFields, true, 'body.');
+          const bodyFieldErrors: FieldErrors = {};
+          const result = this.validationService.ValidateParam(param, value, name, bodyFieldErrors, true, 'body.');
+          Object.keys(bodyFieldErrors).forEach((key) => {
+            errorFields[key] = { message: bodyFieldErrors[key].message }
+          });
+          return result;
         }
         case 'formData': {
-          const files = Object.values(args).filter(p => p.dataType === 'file' || (p.dataType === 'array' && p.array && p.array.dataType === 'file'));
+          const files = this.getParameters(args).filter(p => p.dataType === 'file' || (p.dataType === 'array' && p.array && p.array.dataType === 'file'));
           const contextRequest = context.request as any;
           if ((param.dataType === 'file' || (param.dataType === 'array' && param.array && param.array.dataType === 'file')) && files.length > 0) {
             const fileArgs = this.validationService.ValidateParam(param, contextRequest.files?.[name], name, errorFields, false, undefined);
@@ -100,7 +115,7 @@ export class KoaTemplateService extends TemplateService<KoaApiHandlerParameters,
           };
       }
     });
-    if (Object.keys(errorFields).length > 0) {
+    if (this.hasFieldErrors(errorFields)) {
       throw new ValidateError(errorFields, '');
     }
     return values;

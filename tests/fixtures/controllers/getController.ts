@@ -1,5 +1,5 @@
 ///<reference path="../tsoaTestModule.d.ts" />
-import { Controller, Example, Get, OperationId, Queries, Query, Request, Res, Response, Route, SuccessResponse, Tags, TsoaResponse } from '@namecheap/tsoa-runtime';
+import { Controller, Example, Get, OperationId, QueryParams, QueryParam, Request, Res, Response, Route, SuccessResponse, Tags, TsoaResponse } from '@namecheap/tsoa-runtime';
 import { Readable } from 'stream';
 import TsoaTest from 'tsoaTest';
 import '../duplicateTestModel';
@@ -24,6 +24,7 @@ export type BadRequest = TsoaResponse<400, TestModel, { name: 'some_thing' }>;
 export type ForbiddenRequest = TsoaResponse<401, TestModel, { name: 'another some_thing' }>;
 export type BadAndInternalErrorRequest = TsoaResponse<400 | 500, TestModel, { name: 'combine' }>;
 export const PathFromConstant = 'PathFromConstantValue';
+export const endlessStreamState = { destroyed: false };
 export enum EnumPaths {
   PathFromEnum = 'PathFromEnumValue',
 }
@@ -117,7 +118,7 @@ export class GetTestController extends Controller {
 
   @Get('ModuleRedeclarationAndNamespace')
   public async getModuleRedeclarationAndNamespace(): Promise<TsoaTest.TestModel73> {
-    return {} as TsoaTest.TestModel73;
+    return {};
   }
 
   @Get('NamespaceWithTypeCastedObject')
@@ -152,10 +153,10 @@ export class GetTestController extends Controller {
     numberPathParam: number,
     stringPathParam: string,
     booleanPathParam: boolean,
-    @Query() booleanParam: boolean,
-    @Query() stringParam: string,
-    @Query() numberParam: number,
-    @Query() optionalStringParam = '',
+    @QueryParam() booleanParam: boolean,
+    @QueryParam() stringParam: string,
+    @QueryParam() numberParam: number,
+    @QueryParam() optionalStringParam = '',
   ) {
     const model = new ModelService().getModel();
     model.optionalString = optionalStringParam;
@@ -167,7 +168,7 @@ export class GetTestController extends Controller {
   }
 
   @Get('AllQueriesInOneObject')
-  public async getAllQueriesInOneObject(@Queries() queryParams: QueryParams) {
+  public async getAllQueriesInOneObject(@QueryParams() queryParams: QueryParams) {
     const model = new ModelService().getModel();
     model.optionalString = queryParams.optionalStringParam;
     model.numberValue = queryParams.numberParam;
@@ -178,7 +179,7 @@ export class GetTestController extends Controller {
   }
 
   @Get('WildcardQueries')
-  public async getWildcardQueries(@Queries() queryParams: { [name: string]: any }) {
+  public async getWildcardQueries(@QueryParams() queryParams: { [name: string]: any }) {
     const model = new ModelService().getModel();
     model.anyType = queryParams;
 
@@ -186,9 +187,20 @@ export class GetTestController extends Controller {
   }
 
   @Get('TypedRecordQueries')
-  public async getTypedRecordQueries(@Queries() queryParams: { [name: string]: number }) {
+  public async getTypedRecordQueries(@QueryParams() queryParams: { [name: string]: number }) {
     const model = new ModelService().getModel();
     model.anyType = queryParams;
+
+    return model;
+  }
+
+  @Get('AllQueriesInOneObjectWithTypeAlias')
+  public async getAllQueriesInOneObjectWithTypeAlias(@QueryParams() queryParams: QueryParamsType) {
+    const model = new ModelService().getModel();
+    model.optionalString = queryParams.optionalStringParam;
+    model.numberValue = queryParams.numberParam;
+    model.boolValue = queryParams.booleanParam;
+    model.stringValue = queryParams.stringParam;
 
     return model;
   }
@@ -214,7 +226,7 @@ export class GetTestController extends Controller {
   }
 
   @Get('DateParam')
-  public async getByDataParam(@Query() date: Date): Promise<TestModel> {
+  public async getByDataParam(@QueryParam() date: Date): Promise<TestModel> {
     const model = new ModelService().getModel();
     model.dateValue = date;
 
@@ -224,6 +236,7 @@ export class GetTestController extends Controller {
   @Get('ThrowsError')
   @Response<CustomError>('400')
   public async getThrowsError(): Promise<TestModel> {
+    // eslint-disable-next-line @typescript-eslint/only-throw-error
     throw {
       message: 'error thrown',
       status: 400,
@@ -243,7 +256,7 @@ export class GetTestController extends Controller {
   }
 
   @Get('HandleBufferType')
-  public async getBuffer(@Query() buffer: Buffer): Promise<Buffer> {
+  public async getBuffer(@QueryParam() buffer: Buffer): Promise<Buffer> {
     return Buffer.from('testbuffer');
   }
 
@@ -253,6 +266,41 @@ export class GetTestController extends Controller {
     readable._read = () => ({});
     readable.push(Buffer.from('testbuffer'));
     readable.push(null);
+    return readable;
+  }
+
+  @Get('HandleStreamFailure')
+  public async getStreamFailure(): Promise<Readable> {
+    return new Readable({
+      read() {
+        this.destroy(new Error('stream_test_error'));
+      },
+    });
+  }
+
+  @Get('HandleStreamFailureMidTransfer')
+  public async getStreamFailureMidTransfer(): Promise<Readable> {
+    let chunksSent = 0;
+    return new Readable({
+      read() {
+        if (chunksSent++ === 0) {
+          this.push('first chunk');
+          return;
+        }
+        setTimeout(() => this.destroy(new Error('stream_test_error')), 50);
+      },
+    });
+  }
+
+  @Get('HandleEndlessStream')
+  public async getEndlessStream(): Promise<Readable> {
+    endlessStreamState.destroyed = false;
+    const readable = new Readable({
+      read() {
+        setTimeout(() => this.push('chunk'), 10);
+      },
+    });
+    readable.on('close', () => (endlessStreamState.destroyed = true));
     return readable;
   }
 
@@ -334,7 +382,7 @@ export class GetTestController extends Controller {
    * @param res The alternate response
    */
   @Get('MultipleStatusCodeRes')
-  public async multipleStatusCodeRes(@Res() res: TsoaResponse<400 | 500, TestModel, { 'custom-header': string }>, @Query('statusCode') statusCode: 400 | 500): Promise<void> {
+  public async multipleStatusCodeRes(@Res() res: TsoaResponse<400 | 500, TestModel, { 'custom-header': string }>, @QueryParam('statusCode') statusCode: 400 | 500): Promise<void> {
     res?.(statusCode, new ModelService().getModel(), { 'custom-header': 'hello' });
   }
 
@@ -342,7 +390,7 @@ export class GetTestController extends Controller {
    * @param res The alternate response
    */
   @Get('MultipleStatusCodeRes_Alias')
-  public async multipleStatusCodeResAlias(@Res() res: BadAndInternalErrorRequest, @Query('statusCode') statusCode: 400 | 500): Promise<void> {
+  public async multipleStatusCodeResAlias(@Res() res: BadAndInternalErrorRequest, @QueryParam('statusCode') statusCode: 400 | 500): Promise<void> {
     res?.(statusCode, new ModelService().getModel(), { name: 'combine' });
   }
 
@@ -377,7 +425,7 @@ export class GetTestController extends Controller {
   }
 
   @Get('UnionTypeWithDefault')
-  public async getUnionTypeWithDefault(@Query() unionType: 'a' | 'b' | undefined = 'a'): Promise<void> {
+  public async getUnionTypeWithDefault(@QueryParam() unionType: 'a' | 'b' | undefined = 'a'): Promise<void> {
     return;
   }
 }
@@ -402,3 +450,10 @@ export interface QueryParams {
   booleanParam: boolean;
   optionalStringParam?: string;
 }
+
+export type QueryParamsType = {
+  numberParam: number;
+  stringParam: string;
+  booleanParam: boolean;
+  optionalStringParam?: string;
+};

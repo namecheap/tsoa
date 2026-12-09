@@ -2,7 +2,6 @@
 import { dim, green } from 'chalk';
 import { generateSpecAndRoutes, generateRoutes } from '@namecheap/tsoa-cli';
 import { Timer } from './utils/timer';
-import { tmpdir } from 'node:os';
 
 const spec = async () => {
   const result = await generateSpecAndRoutes({
@@ -117,6 +116,39 @@ const log = async <T>(label: string, fn: () => Promise<T>) => {
         rootSecurity: [{ api_key: [] }],
       }),
     ),
+    log('Fastify Route Generation', () =>
+      generateRoutes({
+        noImplicitAdditionalProperties: 'silently-remove-extras',
+        bodyCoercion: true,
+        authenticationModule: './fixtures/fastify/authentication.ts',
+        basePath: '/v1',
+        entryFile: './fixtures/fastify/server.ts',
+        middleware: 'fastify',
+        routesDir: './fixtures/fastify',
+      }),
+    ),
+    ...['fastify-fields', 'fastify-head'].map(fixture =>
+      log(`${fixture} Route Generation`, () =>
+        generateRoutes({
+          noImplicitAdditionalProperties: 'throw-on-extras',
+          bodyCoercion: true,
+          entryFile: `./fixtures/${fixture}/server.ts`,
+          middleware: 'fastify',
+          routesDir: `./fixtures/${fixture}`,
+        }),
+      ),
+    ),
+    log('Fastify Route Generation (throw-on-extras)', () =>
+      generateRoutes({
+        noImplicitAdditionalProperties: 'throw-on-extras',
+        bodyCoercion: true,
+        authenticationModule: './fixtures/fastify/authentication.ts',
+        basePath: '/v1',
+        entryFile: './fixtures/fastifyNoAdditional/server.ts',
+        middleware: 'fastify',
+        routesDir: './fixtures/fastifyNoAdditional',
+      }),
+    ),
     log('Koa Route Generation', () =>
       generateRoutes({
         noImplicitAdditionalProperties: 'silently-remove-extras',
@@ -129,7 +161,7 @@ const log = async <T>(label: string, fn: () => Promise<T>) => {
       }),
     ),
 
-    log('Koa Route Generation (with multerOpts)', () =>
+    log('Koa Route Generation With custom multer instance', () =>
       generateRoutes({
         noImplicitAdditionalProperties: 'silently-remove-extras',
         bodyCoercion: true,
@@ -137,9 +169,6 @@ const log = async <T>(label: string, fn: () => Promise<T>) => {
         entryFile: './fixtures/koa-multer-options/server.ts',
         middleware: 'koa',
         routesDir: './fixtures/koa-multer-options',
-        multerOpts: {
-          dest: tmpdir(),
-        },
       }),
     ),
     log('Koa Route Generation (but noImplicitAdditionalProperties is set to "throw-on-extras")', () =>

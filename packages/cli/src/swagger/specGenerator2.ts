@@ -88,7 +88,7 @@ export class SpecGenerator2 extends SpecGenerator {
     Object.keys(this.metadata.referenceTypeMap).map(typeName => {
       const referenceType = this.metadata.referenceTypeMap[typeName];
       if (referenceType.dataType === 'refObject') {
-        const required = referenceType.properties.filter(p => this.isRequiredWithoutDefault(p) && !this.hasUndefined(p)).map(p => p.name);
+        const required = referenceType.properties.filter(p => this.isRequiredInSchema(p)).map(p => p.name);
         definitions[referenceType.refName] = {
           description: referenceType.description,
           properties: this.buildProperties(referenceType.properties),
@@ -104,8 +104,12 @@ export class SpecGenerator2 extends SpecGenerator {
           definitions[referenceType.refName].additionalProperties = this.determineImplicitAdditionalPropertiesValue();
         }
 
-        if (referenceType.example) {
+        if (referenceType.example !== undefined) {
           definitions[referenceType.refName].example = referenceType.example;
+        }
+
+        if (referenceType.title) {
+          definitions[referenceType.refName].title = referenceType.title;
         }
       } else if (referenceType.dataType === 'refEnum') {
         definitions[referenceType.refName] = {
@@ -116,8 +120,11 @@ export class SpecGenerator2 extends SpecGenerator {
         if (this.config.xEnumVarnames && referenceType.enumVarnames !== undefined && referenceType.enums.length === referenceType.enumVarnames.length) {
           definitions[referenceType.refName]['x-enum-varnames'] = referenceType.enumVarnames;
         }
-        if (referenceType.example) {
+        if (referenceType.example !== undefined) {
           definitions[referenceType.refName].example = referenceType.example;
+        }
+        if (referenceType.title) {
+          definitions[referenceType.refName].title = referenceType.title;
         }
       } else if (referenceType.dataType === 'refAlias') {
         const swaggerType = this.getSwaggerType(referenceType.type);
@@ -137,6 +144,7 @@ export class SpecGenerator2 extends SpecGenerator {
           example: referenceType.example,
           format: format || swaggerType.format,
           description: referenceType.description,
+          ...(referenceType.title && { title: referenceType.title }),
           ...validators,
         };
       } else {
@@ -172,7 +180,8 @@ export class SpecGenerator2 extends SpecGenerator {
   }
 
   private buildMethod(controllerName: string, method: Tsoa.Method, pathObject: any, defaultProduces?: string[]) {
-    const pathMethod: Swagger.Operation = (pathObject[method.method] = this.buildOperation(controllerName, method, defaultProduces));
+    const [operations, operationKey] = this.operationSlot(pathObject, method.method);
+    const pathMethod: Swagger.Operation = (operations[operationKey] = this.buildOperation(controllerName, method, defaultProduces));
     pathMethod.description = method.description;
     pathMethod.summary = method.summary;
     pathMethod.tags = method.tags;
@@ -227,7 +236,7 @@ export class SpecGenerator2 extends SpecGenerator {
         if (res.produces) {
           produces.push(...res.produces);
         }
-        swaggerResponses[res.name].schema = this.getSwaggerType(res.schema) as Swagger.Schema;
+        swaggerResponses[res.name].schema = this.getSwaggerType(res.schema);
       }
       if (res.examples && res.examples[0]) {
         if ((res.exampleLabels?.filter(e => e).length || 0) > 0) {
@@ -307,7 +316,7 @@ export class SpecGenerator2 extends SpecGenerator {
         title: `${this.getOperationId(controllerName, method)}Body`,
         type: 'object',
       },
-    } as Swagger.Parameter;
+    } as Swagger.Parameter2;
     if (required.length) {
       parameter.schema.required = required;
     }
@@ -320,21 +329,10 @@ export class SpecGenerator2 extends SpecGenerator {
 
       return properties.map(property => this.buildParameter(this.queriesPropertyToQueryParameter(property)));
     }
-    throw new Error(`Queries '${source.name}' parameter must be an object.`);
+    throw new Error(`QueryParams '${source.name}' parameter must be an object.`);
   }
 
   private buildParameter(source: Tsoa.Parameter): Swagger.Parameter2 {
-    let parameter = {
-      default: source.default,
-      description: source.description,
-      in: source.in,
-      name: source.name,
-      required: this.isRequiredWithoutDefault(source),
-    } as Swagger.Parameter2;
-    if (source.deprecated) {
-      parameter['x-deprecated'] = true;
-    }
-
     let type = source.type;
 
     if (source.in !== 'body' && source.type.dataType === 'refEnum') {
@@ -348,16 +346,23 @@ export class SpecGenerator2 extends SpecGenerator {
     }
 
     const parameterType = this.getSwaggerType(type);
-    if (parameterType.format) {
-      parameter.format = this.throwIfNotDataFormat(parameterType.format);
-    }
+
+    let parameter = {
+      default: source.default,
+      description: source.description,
+      in: source.in,
+      name: source.name,
+      required: this.isRequiredWithoutDefault(source),
+      ...(source.deprecated ? { 'x-deprecated': true } : {}),
+      ...(parameterType.$ref || source.type.dataType === 'binary' ? { schema: parameterType } : {}),
+      ...(parameterType.format && source.type.dataType !== 'binary' ? { format: this.throwIfNotDataFormat(parameterType.format) } : {}),
+    } as Swagger.Parameter2;
 
     if (Swagger.isQueryParameter(parameter) && parameterType.type === 'array') {
       parameter.collectionFormat = 'multi';
     }
 
-    if (parameterType.$ref) {
-      parameter.schema = parameterType as Swagger.Schema2;
+    if (parameter.schema) {
       return parameter;
     }
 
@@ -420,6 +425,10 @@ export class SpecGenerator2 extends SpecGenerator {
         swaggerType['x-deprecated'] = true;
       }
 
+      if (property.title) {
+        swaggerType.title = property.title;
+      }
+
       if (property.extensions) {
         property.extensions.forEach(property => {
           swaggerType[property.key] = property.value;
@@ -455,13 +464,9 @@ export class SpecGenerator2 extends SpecGenerator {
         swaggerType['x-nullable'] = true;
         return swaggerType;
       }
-    } else if (typesWithoutUndefined.length === 1) {
-      // A type that is optional (T | undefined) — return the underlying type directly.
-      // In Swagger 2, optionality is expressed via the required array, not the type itself.
-      return this.getSwaggerType(typesWithoutUndefined[0]);
     } else if (process.env.NODE_ENV !== 'tsoa_test') {
       // eslint-disable-next-line no-console
-      console.warn('Swagger 2.0 does not support union types beyond string literals.\n' + 'If you would like to take advantage of this, please change tsoa.json\'s "specVersion" to 3.');
+      console.warn('Swagger 2.0 does not support union types beyond string literals.\n' + 'If you would like to take advantage of this, please change tsoa.json\'s "specVersion" to 3.1.');
     }
     return { type: 'object' };
   }
@@ -482,9 +487,10 @@ export class SpecGenerator2 extends SpecGenerator {
           }, {});
         return { ...acc, ...props };
       } else {
-        process.env.NODE_ENV !== 'tsoa_test' &&
+        if (process.env.NODE_ENV !== 'tsoa_test') {
           // eslint-disable-next-line no-console
-          console.warn('Swagger 2.0 does not fully support this kind of intersection types. If you would like to take advantage of this, please change tsoa.json\'s "specVersion" to 3.');
+          console.warn('Swagger 2.0 does not fully support this kind of intersection types. If you would like to take advantage of this, please change tsoa.json\'s "specVersion" to 3.1.');
+        }
         return { ...acc };
       }
     }, {});

@@ -1,5 +1,5 @@
-import { Request as HRequest, ResponseToolkit as HResponse } from '@hapi/hapi';
-import type { Payload } from '@hapi/boom';
+import type { Request as HRequest, ResponseToolkit as HResponse } from '@hapi/hapi';
+import type { boomify, isBoom, Payload } from '@hapi/boom';
 
 import { Controller } from '../../../interfaces/controller';
 import { FieldErrors } from '../../templateHelpers';
@@ -36,8 +36,8 @@ export class HapiTemplateService extends TemplateService<HapiApiHandlerParameter
     protected readonly models: TsoaRoute.Models,
     protected readonly config: AdditionalProps,
     private readonly hapi: {
-      boomify: CallableFunction;
-      isBoom: CallableFunction;
+      boomify: typeof boomify;
+      isBoom: typeof isBoom;
     },
   ) {
     super(models, config);
@@ -75,7 +75,7 @@ export class HapiTemplateService extends TemplateService<HapiApiHandlerParameter
     const { args, request, h } = params;
 
     const errorFields: FieldErrors = {};
-    const values = Object.values(args).map(param => {
+    const values = this.getParameters(args).map(param => {
       const name = param.name;
       switch (param.in) {
         case 'request':
@@ -93,12 +93,26 @@ export class HapiTemplateService extends TemplateService<HapiApiHandlerParameter
           return this.validationService.ValidateParam(param, request.params[name], name, errorFields, false, undefined);
         case 'header':
           return this.validationService.ValidateParam(param, request.headers[name], name, errorFields, false, undefined);
-        case 'body':
-          return this.validationService.ValidateParam(param, request.payload, name, errorFields, true, undefined);
+        case 'body': {
+          if (param.dataType === 'binary') {
+            return request.payload;
+          }
+          const bodyFieldErrors: FieldErrors = {};
+          const result = this.validationService.ValidateParam(param, request.payload, name, bodyFieldErrors, true, undefined);
+          Object.keys(bodyFieldErrors).forEach(key => {
+            errorFields[key] = { message: bodyFieldErrors[key].message };
+          });
+          return result;
+        }
         case 'body-prop': {
           const descriptor = Object.getOwnPropertyDescriptor(request.payload, name);
           const value = descriptor ? descriptor.value : undefined;
-          return this.validationService.ValidateParam(param, value, name, errorFields, true, 'body.');
+          const bodyFieldErrors: FieldErrors = {};
+          const result = this.validationService.ValidateParam(param, value, name, bodyFieldErrors, true, 'body.');
+          Object.keys(bodyFieldErrors).forEach(key => {
+            errorFields[key] = { message: bodyFieldErrors[key].message };
+          });
+          return result;
         }
         case 'formData': {
           const descriptor = Object.getOwnPropertyDescriptor(request.payload, name);
@@ -111,7 +125,7 @@ export class HapiTemplateService extends TemplateService<HapiApiHandlerParameter
           };
       }
     });
-    if (Object.keys(errorFields).length > 0) {
+    if (this.hasFieldErrors(errorFields)) {
       throw new ValidateError(errorFields, '');
     }
     return values;
