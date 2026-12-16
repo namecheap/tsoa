@@ -97,6 +97,11 @@ export class TypeResolver {
         return new TypeResolver(type, this.current, this.parentNode, this.context).resolve();
       });
 
+      const brandedPrimitive = TypeResolver.brandedPrimitiveOf(types);
+      if (brandedPrimitive) {
+        return brandedPrimitive;
+      }
+
       const intersectionMetaType: Tsoa.IntersectionType = {
         dataType: 'intersection',
         types,
@@ -577,6 +582,28 @@ export class TypeResolver {
       return this.current.typeChecker.getTypeFromTypeNode(this.typeNode);
     }
     throw new GenerateMetadataError(`Can not succeeded to calculate referencer type.`, this.typeNode);
+  }
+
+  /**
+   * A branded primitive is `string & { _brand: 'Name' }` or `number & { _brand: 'Name' }`: exactly two members,
+   * one of them a string or a number, the other an object with the one property `_brand` typed as one string literal.
+   * The brand exists only for the compiler, so the schema of the type is the primitive.
+   */
+  private static brandedPrimitiveOf(types: Tsoa.Type[]): Tsoa.Type | undefined {
+    if (types.length !== 2) {
+      return undefined;
+    }
+
+    const primitive = types.find(type => ['string', 'double', 'float', 'integer', 'long'].includes(type.dataType));
+    const hasBrand = types.some(type => {
+      if (type.dataType !== 'nestedObjectLiteral' || type.additionalProperties || type.properties.length !== 1) {
+        return false;
+      }
+      const [property] = type.properties;
+      return property.name === '_brand' && property.type.dataType === 'enum' && property.type.enums.length === 1 && typeof property.type.enums[0] === 'string';
+    });
+
+    return hasBrand ? primitive : undefined;
   }
 
   private static typeReferenceToEntityName(node: ts.TypeReferenceType): ts.EntityName {
