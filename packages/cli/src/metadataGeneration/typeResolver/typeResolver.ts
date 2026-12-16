@@ -3,6 +3,7 @@ import * as ts from 'typescript';
 import { GenerateMetadataError } from '../exceptions';
 import type { MetadataGenerator } from '../metadataGenerator';
 import { numberFormat } from './annotations';
+import { unbrandPrimitive } from './brandedPrimitive';
 import { legacyErrorName } from './declarations';
 import { isArrayType, isErrorType, isTrueLiteral, isTupleType, tupleElementFlags } from './internals';
 import { resolveAnonymousObject } from './members';
@@ -150,7 +151,7 @@ export class TypeResolver {
     }
     if (type.isIntersection()) {
       const written = site.node && ts.isIntersectionTypeNode(site.node) && site.node.types.length === type.types.length ? site.node.types : undefined;
-      return { dataType: 'intersection', types: type.types.map((member, i) => this.resolve(member, childSite(site, written?.[i]))) };
+      return unbrandPrimitive({ dataType: 'intersection', types: type.types.map((member, i) => this.resolve(member, childSite(site, written?.[i]))) });
     }
     if (isTupleType(this.checker, type)) {
       return this.resolveTuple(type, site);
@@ -245,13 +246,13 @@ export class TypeResolver {
    * The checker flattens (`(A & B) & C`) and distributes (`(A | B) & C`) intersections; we keep
    * the written members, and their intersection is the same type.
    */
-  private resolveWrittenIntersection(site: Site, node: ts.IntersectionTypeNode): Tsoa.IntersectionType | undefined {
+  private resolveWrittenIntersection(site: Site, node: ts.IntersectionTypeNode): Tsoa.Type | undefined {
     const members = node.types.map(member => childSite(site, member));
     const types = members.map(member => writtenType(this.checker, member));
     if (types.some(type => type === undefined)) {
       return undefined;
     }
-    return { dataType: 'intersection', types: members.map((member, i) => this.resolve(types[i]!, member)) };
+    return unbrandPrimitive({ dataType: 'intersection', types: members.map((member, i) => this.resolve(types[i]!, member)) });
   }
 
   /**

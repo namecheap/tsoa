@@ -4883,6 +4883,33 @@ describe('Definition generation for OpenAPI 3.0.0', () => {
     });
   });
 
+  describe('branded primitives', () => {
+    const metadata = new MetadataGenerator('./fixtures/controllers/brandedPrimitiveController.ts').Generate();
+    const schemas = new SpecGenerator3(metadata, getDefaultExtendedOptions()).GetSpec().components.schemas!;
+    const defined = (schema: unknown) => JSON.parse(JSON.stringify(schema)) as unknown;
+
+    it('should publish a branded string as a string and keep its description', () => {
+      expect(defined(schemas.OrderId)).to.deep.equal({ type: 'string', description: 'The id of an order.' });
+    });
+
+    it('should publish a branded number as a number', () => {
+      expect(defined(schemas.OrderLine)).to.deep.equal({ type: 'number', format: 'double' });
+    });
+
+    it('should reference the branded alias from the model and publish an inline brand as a string', () => {
+      const properties = schemas.BrandedPrimitiveOrder.properties!;
+
+      expect(defined(properties.id)).to.deep.equal({ $ref: '#/components/schemas/OrderId' });
+      expect(defined(properties.inline)).to.deep.equal({ type: 'string' });
+    });
+
+    it('should keep any other intersection as an intersection', () => {
+      for (const name of ['TwoPropertyBrand', 'LooseBrand', 'OtherNameBrand', 'BrandedObject']) {
+        expect(schemas[name].allOf, name).to.have.length(2);
+      }
+    });
+  });
+
   describe('should include valid params', () => {
     it('should include query', () => {
       const metadata = new MetadataGenerator('./fixtures/controllers/parameterController.ts').Generate();
