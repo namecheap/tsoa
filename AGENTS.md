@@ -109,6 +109,8 @@ Extended `getInitializerValue` to handle more expression forms when reading deco
 - **Built-in declaration filter** — The filter that drops declarations inside `node_modules/typescript` (to exclude lib types) now only applies when it leaves at least one declaration. TS v6 ships built-ins like `Error` with all declarations inside its own lib files, so the old filter would drop everything.
 - **`this.referencer` fallback for synthetic type aliases** — When resolving a type alias on a synthetic `TypeNode` (`pos === -1`), the referencer is now `this.referencer` instead of `undefined`, preserving context through the synthetic node boundary.
 
+- **Branded primitives** — `string & { _brand: 'Name' }` and `number & { _brand: 'Name' }` resolve to the primitive instead of an intersection, so the spec publishes a string or a number and the route validation accepts one. The shape is exact: two members, one a string or a number, the other an object with the one property `_brand` typed as one string literal. Any other intersection is unchanged.
+
 #### `specGenerator2.ts`
 
 - **`T | undefined` collapsing** — When a union reduces to a single non-undefined type (i.e. `T | undefined`), the underlying type is returned directly instead of generating a Swagger union. Optionality is expressed via the `required` array, not the type.
