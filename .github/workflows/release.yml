@@ -123,18 +123,22 @@ jobs:
     needs: select-mode
     if: needs.select-mode.outputs.mode == 'version'
     runs-on: ubuntu-latest
+    # Holds the GitHub App credentials and is limited to master, so a workflow
+    # pushed to another branch cannot read them. Kept apart from npm_publish,
+    # which is the npm publishing identity.
+    environment: version_pr
     permissions:
       contents: read
     steps:
       # A GitHub App token, not the default GITHUB_TOKEN, is required: events
       # authored by GITHUB_TOKEN do not trigger other workflows, so the version
       # PR would show no CI checks. The App must grant `contents: write` and
-      # `pull-requests: write`.
+      # `pull-requests: write`. Both values are secrets of the environment.
       - name: Generate GitHub App token
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: ${{ vars.APP_CLIENT_ID }}
+          client-id: ${{ secrets.APP_CLIENT_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
 
       # The tip of master, not the commit CI verified: the action builds the
