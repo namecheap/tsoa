@@ -5,6 +5,8 @@ import { merge as deepMerge } from 'ts-deepmerge';
 import { ExtendedSpecConfig } from '../cli';
 import { isVoidType } from '../utils/isVoidType';
 import { UnspecifiedObject } from '../utils/unspecifiedObject';
+import { isNullType } from '../utils/internalTypeGuards';
+import { getUnionDiscriminator } from '../utils/unionDiscriminator';
 import { shouldIncludeValidatorInSchema } from '../utils/validatorUtils';
 import { convertColonPathParams, normalisePath } from './../utils/pathUtils';
 import { DEFAULT_REQUEST_MEDIA_TYPE, DEFAULT_RESPONSE_MEDIA_TYPE, getValue } from './../utils/swaggerUtils';
@@ -27,8 +29,8 @@ export class SpecGenerator3 extends SpecGenerator {
     super(metadata, config);
   }
 
-  public GetSpec() {
-    let spec: Swagger.Spec3 = {
+  public GetSpec(): Swagger.Spec3 {
+    let spec: Swagger.Spec30 = {
       openapi: '3.0.0',
       components: this.buildComponents(),
       info: this.buildInfo(),
@@ -45,13 +47,13 @@ export class SpecGenerator3 extends SpecGenerator {
         deepmerge: (spec: UnspecifiedObject, merge: UnspecifiedObject): UnspecifiedObject => deepMerge(spec, merge),
       };
 
-      spec = mergeFuncs[this.config.specMerging](spec as unknown as UnspecifiedObject, this.config.spec as UnspecifiedObject) as unknown as Swagger.Spec3;
+      spec = mergeFuncs[this.config.specMerging](spec as unknown as UnspecifiedObject, this.config.spec as UnspecifiedObject) as unknown as Swagger.Spec30;
     }
 
     return spec;
   }
 
-  private buildInfo() {
+  protected buildInfo() {
     const info: Swagger.Info = {
       title: this.config.name || '',
     };
@@ -74,7 +76,7 @@ export class SpecGenerator3 extends SpecGenerator {
     return info;
   }
 
-  private buildComponents() {
+  protected buildComponents() {
     const components = {
       examples: {},
       headers: {},
@@ -92,14 +94,14 @@ export class SpecGenerator3 extends SpecGenerator {
     return components;
   }
 
-  private translateSecurityDefinitions(definitions: { [name: string]: Swagger.SecuritySchemes }) {
+  protected translateSecurityDefinitions(definitions: { [name: string]: Swagger.SecuritySchemes }) {
     const defs: { [name: string]: Swagger.SecuritySchemes } = {};
     Object.keys(definitions).forEach(key => {
       if (definitions[key].type === 'basic') {
         defs[key] = {
           scheme: 'basic',
           type: 'http',
-        } as Swagger.BasicSecurity3;
+        };
       } else if (definitions[key].type === 'oauth2') {
         /* eslint-disable @typescript-eslint/no-unnecessary-type-assertion */
         const definition = definitions[key] as
@@ -132,29 +134,30 @@ export class SpecGenerator3 extends SpecGenerator {
     return defs;
   }
 
-  private hasOAuthFlow(definition: any): definition is { flow: string } {
+  protected hasOAuthFlow(definition: any): definition is { flow: string } {
     return !!definition.flow;
   }
 
-  private hasOAuthFlows(definition: any): definition is { flows: Swagger.OAuthFlow } {
+  protected hasOAuthFlows(definition: any): definition is { flows: Swagger.OAuthFlow } {
     return !!definition.flows;
   }
 
-  private buildServers() {
-    const basePath = normalisePath(this.config.basePath as string, '/', undefined, false);
+  protected buildServers() {
+    const prefix = this.config.disableBasePathPrefixSlash ? undefined : '/';
+    const basePath = normalisePath(this.config.basePath as string, prefix, undefined, false);
     const scheme = this.config.schemes ? this.config.schemes[0] : 'https';
     const hosts = this.config.servers ? this.config.servers : this.config.host ? [this.config.host!] : undefined;
     const convertHost = (host: string) => ({ url: `${scheme}://${host}${basePath}` });
     return (hosts?.map(convertHost) || [{ url: basePath }]) as Swagger.Server[];
   }
 
-  private buildSchema() {
+  protected buildSchema() {
     const schema: { [name: string]: Swagger.Schema3 } = {};
     Object.keys(this.metadata.referenceTypeMap).map(typeName => {
       const referenceType = this.metadata.referenceTypeMap[typeName];
 
       if (referenceType.dataType === 'refObject') {
-        const required = referenceType.properties.filter(p => this.isRequiredWithoutDefault(p) && !this.hasUndefined(p)).map(p => p.name);
+        const required = referenceType.properties.filter(p => this.isRequiredInSchema(p)).map(p => p.name);
         schema[referenceType.refName] = {
           description: referenceType.description,
           properties: this.buildProperties(referenceType.properties),
@@ -170,8 +173,12 @@ export class SpecGenerator3 extends SpecGenerator {
           schema[referenceType.refName].additionalProperties = this.determineImplicitAdditionalPropertiesValue();
         }
 
-        if (referenceType.example) {
+        if (referenceType.example !== undefined) {
           schema[referenceType.refName].example = referenceType.example;
+        }
+
+        if (referenceType.title) {
+          schema[referenceType.refName].title = referenceType.title;
         }
       } else if (referenceType.dataType === 'refEnum') {
         const enumTypes = this.determineTypesUsedInEnum(referenceType.enums);
@@ -200,8 +207,11 @@ export class SpecGenerator3 extends SpecGenerator {
             ],
           };
         }
-        if (referenceType.example) {
+        if (referenceType.example !== undefined) {
           schema[referenceType.refName].example = referenceType.example;
+        }
+        if (referenceType.title) {
+          schema[referenceType.refName].title = referenceType.title;
         }
       } else if (referenceType.dataType === 'refAlias') {
         const swaggerType = this.getSwaggerType(referenceType.type);
@@ -221,6 +231,7 @@ export class SpecGenerator3 extends SpecGenerator {
           example: referenceType.example,
           format: format || swaggerType.format,
           description: referenceType.description,
+          ...(referenceType.title && { title: referenceType.title }),
           ...validators,
         };
       } else {
@@ -234,7 +245,7 @@ export class SpecGenerator3 extends SpecGenerator {
     return schema;
   }
 
-  private buildPaths() {
+  protected buildPaths() {
     const paths: { [pathName: string]: Swagger.Path3 } = {};
 
     this.metadata.controllers.forEach(controller => {
@@ -254,8 +265,9 @@ export class SpecGenerator3 extends SpecGenerator {
     return paths;
   }
 
-  private buildMethod(controllerName: string, method: Tsoa.Method, pathObject: any, defaultProduces?: string[]) {
-    const pathMethod: Swagger.Operation3 = (pathObject[method.method] = this.buildOperation(controllerName, method, defaultProduces));
+  protected buildMethod(controllerName: string, method: Tsoa.Method, pathObject: any, defaultProduces?: string[]) {
+    const [operations, operationKey] = this.operationSlot(pathObject, method.method);
+    const pathMethod: Swagger.Operation3 = (operations[operationKey] = this.buildOperation(controllerName, method, defaultProduces));
     pathMethod.description = method.description;
     pathMethod.summary = method.summary;
     pathMethod.tags = method.tags;
@@ -393,7 +405,7 @@ export class SpecGenerator3 extends SpecGenerator {
     return operation;
   }
 
-  private buildRequestBodyWithFormData(controllerName: string, method: Tsoa.Method, parameters: Tsoa.Parameter[]): Swagger.RequestBody {
+  protected buildRequestBodyWithFormData(controllerName: string, method: Tsoa.Method, parameters: Tsoa.Parameter[]): Swagger.RequestBody {
     const required: string[] = [];
     const properties: { [propertyName: string]: Swagger.Schema3 } = {};
     for (const parameter of parameters) {
@@ -423,7 +435,7 @@ export class SpecGenerator3 extends SpecGenerator {
     return requestBody;
   }
 
-  private buildRequestBody(controllerName: string, method: Tsoa.Method, parameter: Tsoa.Parameter): Swagger.RequestBody {
+  protected buildRequestBody(controllerName: string, method: Tsoa.Method, parameter: Tsoa.Parameter): Swagger.RequestBody {
     const mediaType = this.buildMediaType(controllerName, method, parameter);
     const consumes = method.consumes || DEFAULT_REQUEST_MEDIA_TYPE;
 
@@ -438,7 +450,7 @@ export class SpecGenerator3 extends SpecGenerator {
     return requestBody;
   }
 
-  private buildMediaType(controllerName: string, method: Tsoa.Method, parameter: Tsoa.Parameter): Swagger.MediaType {
+  protected buildMediaType(controllerName: string, method: Tsoa.Method, parameter: Tsoa.Parameter): Swagger.MediaType {
     const validators = Object.keys(parameter.validators)
       .filter(shouldIncludeValidatorInSchema)
       .reduce((acc, key) => {
@@ -473,16 +485,16 @@ export class SpecGenerator3 extends SpecGenerator {
     return mediaType;
   }
 
-  private buildQueriesParameter(source: Tsoa.Parameter): Swagger.Parameter3[] {
+  protected buildQueriesParameter(source: Tsoa.Parameter): Swagger.Parameter3[] {
     if (source.type.dataType === 'refObject' || source.type.dataType === 'nestedObjectLiteral') {
       const properties = source.type.properties;
 
       return properties.map(property => this.buildParameter(this.queriesPropertyToQueryParameter(property)));
     }
-    throw new Error(`Queries '${source.name}' parameter must be an object.`);
+    throw new Error(`QueryParams '${source.name}' parameter must be an object.`);
   }
 
-  private buildParameter(source: Tsoa.Parameter): Swagger.Parameter3 {
+  protected buildParameter(source: Tsoa.Parameter): Swagger.Parameter3 {
     const parameter = {
       description: source.description,
       in: source.in,
@@ -503,8 +515,8 @@ export class SpecGenerator3 extends SpecGenerator {
     }
 
     if (parameterType.$ref) {
-      parameter.schema = parameterType as Swagger.Schema;
-      return parameter;
+      parameter.schema = parameterType as Swagger.Schema3;
+      return Object.assign(parameter, this.buildExamples(source));
     }
 
     const validatorObjs: { [key in Tsoa.SchemaValidatorKey]?: unknown } = {};
@@ -526,21 +538,35 @@ export class SpecGenerator3 extends SpecGenerator {
 
     parameter.schema = Object.assign({}, parameter.schema, validatorObjs);
 
-    const parameterExamples = source.example;
-    const parameterExampleLabels = source.exampleLabels;
+    return Object.assign(parameter, this.buildExamples(source));
+  }
+
+  protected buildExamples(source: Pick<Tsoa.Parameter, 'example' | 'exampleLabels'>): {
+    example?: unknown;
+    examples?: { [name: string]: Swagger.Example3 };
+  } {
+    const { example: parameterExamples, exampleLabels } = source;
+
     if (parameterExamples === undefined) {
-      parameter.example = parameterExamples;
-    } else if (parameterExamples.length === 1) {
-      parameter.example = parameterExamples[0];
-    } else {
-      let exampleCounter = 1;
-      parameter.examples = parameterExamples.reduce((acc, ex, currentIndex) => {
-        const exampleLabel = parameterExampleLabels?.[currentIndex];
-        return { ...acc, [exampleLabel === undefined ? `Example ${exampleCounter++}` : exampleLabel]: { value: ex } };
-      }, {});
+      return { example: undefined };
     }
 
-    return parameter;
+    if (parameterExamples.length === 1) {
+      return { example: parameterExamples[0] };
+    }
+
+    let exampleCounter = 1;
+    const examples = parameterExamples.reduce(
+      (acc, ex, idx) => {
+        const label = exampleLabels?.[idx];
+        const name = label ?? `Example ${exampleCounter++}`;
+        acc[name] = { value: ex };
+        return acc;
+      },
+      {} as Record<string, Swagger.Example3>,
+    );
+
+    return { examples };
   }
 
   protected buildProperties(source: Tsoa.Property[]) {
@@ -565,6 +591,10 @@ export class SpecGenerator3 extends SpecGenerator {
         swaggerType.deprecated = true;
       }
 
+      if (property.title) {
+        swaggerType.title = property.title;
+      }
+
       if (property.extensions) {
         property.extensions.forEach(property => {
           swaggerType[property.key] = property.value;
@@ -581,7 +611,7 @@ export class SpecGenerator3 extends SpecGenerator {
     return { $ref: `#/components/schemas/${encodeURIComponent(referenceType.refName)}` };
   }
 
-  protected getSwaggerTypeForPrimitiveType(dataType: Tsoa.PrimitiveTypeLiteral): Swagger.Schema {
+  protected getSwaggerTypeForPrimitiveType(dataType: Tsoa.PrimitiveTypeLiteral): Swagger.BaseSchema {
     if (dataType === 'any') {
       // Setting additionalProperties causes issues with code generators for OpenAPI 3
       // Therefore, we avoid setting it explicitly (since it's the implicit default already)
@@ -593,8 +623,8 @@ export class SpecGenerator3 extends SpecGenerator {
     return super.getSwaggerTypeForPrimitiveType(dataType);
   }
 
-  private isNull(type: Tsoa.Type) {
-    return type.dataType === 'enum' && type.enums.length === 1 && type.enums[0] === null;
+  protected isNull(type: Tsoa.Type) {
+    return isNullType(type);
   }
 
   // Join disparate enums with the same type into one.
@@ -602,8 +632,8 @@ export class SpecGenerator3 extends SpecGenerator {
   // grouping enums is helpful because it makes the spec more readable and it
   // bypasses a failure in openapi-generator caused by using anyOf with
   // duplicate types.
-  private groupEnums(types: Array<Swagger.Schema | Swagger.BaseSchema>) {
-    const returnTypes: Array<Swagger.Schema | Swagger.BaseSchema> = [];
+  protected groupEnums(types: Swagger.BaseSchema[]) {
+    const returnTypes: Swagger.BaseSchema[] = [];
     const enumValuesByType: Record<string, Record<string, boolean | string | number | null>> = {};
     for (const type of types) {
       if (type.enum && type.type) {
@@ -630,7 +660,7 @@ export class SpecGenerator3 extends SpecGenerator {
     return returnTypes;
   }
 
-  protected removeDuplicateSwaggerTypes(types: Array<Swagger.Schema | Swagger.BaseSchema>): Array<Swagger.Schema | Swagger.BaseSchema> {
+  protected removeDuplicateSwaggerTypes(types: Swagger.BaseSchema[]): Swagger.BaseSchema[] {
     if (types.length === 1) {
       return types;
     } else {
@@ -642,17 +672,35 @@ export class SpecGenerator3 extends SpecGenerator {
     }
   }
 
+  /**
+   * Describes a discriminated union as `oneOf` plus a `discriminator` mapping; unions without a usable
+   * discriminator (see `getUnionDiscriminator`) fall back to `anyOf`.
+   */
+  protected getUnionDiscriminator(types: Tsoa.Type[]): { oneOf: Swagger.BaseSchema[]; discriminator: Swagger.Discriminator } | null {
+    const detected = getUnionDiscriminator(types, property => this.isRequiredInSchema(property));
+    if (!detected) {
+      return null;
+    }
+
+    const oneOf = detected.members.map(member => this.getSwaggerType(member.type));
+    const mapping = Object.fromEntries(detected.members.flatMap((member, index) => member.values.map((value): [string, string] => [value, oneOf[index].$ref!])));
+
+    return {
+      oneOf,
+      discriminator: { propertyName: detected.propertyName, mapping },
+    };
+  }
+
   protected getSwaggerTypeForUnionType(type: Tsoa.UnionType, title?: string) {
-    // Filter out nulls and undefineds
-    const actualSwaggerTypes = this.removeDuplicateSwaggerTypes(
-      this.groupEnums(
-        type.types
-          .filter(x => !this.isNull(x))
-          .filter(x => x.dataType !== 'undefined')
-          .map(x => this.getSwaggerType(x)),
-      ),
-    );
+    const nonNullTypes = type.types.filter(x => !this.isNull(x)).filter(x => x.dataType !== 'undefined');
     const nullable = type.types.some(x => this.isNull(x));
+
+    const discriminated = this.getUnionDiscriminator(nonNullTypes);
+    if (discriminated) {
+      return { ...(title && { title }), ...discriminated, ...(nullable && { nullable }) };
+    }
+
+    const actualSwaggerTypes = this.removeDuplicateSwaggerTypes(this.groupEnums(nonNullTypes.map(x => this.getSwaggerType(x))));
 
     if (nullable) {
       if (actualSwaggerTypes.length === 1) {

@@ -1,13 +1,17 @@
 import { File } from '@namecheap/tsoa-runtime';
 import { expect } from 'chai';
+import express from 'express';
 import { readFileSync } from 'fs';
+import { get as httpGet } from 'http';
 import 'mocha';
 import { resolve } from 'path';
-import request from 'supertest';
+import { setTimeout as delay } from 'timers/promises';
 import { base64image } from '../fixtures/base64image';
+import { endlessStreamState } from '../fixtures/controllers/getController';
 import { stateOf } from '../fixtures/controllers/middlewaresExpressController';
 import { state } from '../fixtures/controllers/middlewaresHierarchyController';
 import { app } from '../fixtures/express/server';
+import { RegisterRoutes } from '../fixtures/express/routes';
 import {
   Gender,
   GenericModel,
@@ -20,41 +24,43 @@ import {
   ValidateMapStringToNumber,
   ValidateModel,
 } from '../fixtures/testModel';
-import type TestAgent from 'supertest/lib/agent';
+import { verifyRequest, verifyGetRequest, verifyPostRequest, verifyFileUploadRequest, describeQueryMethod } from './utils';
 
 const basePath = '/v1';
 
 describe('Express Server', () => {
+  describeQueryMethod(app, basePath);
+
   it('can handle get request to root controller`s path', () => {
-    return verifyGetRequest(basePath + '/', (_err, res) => {
+    return verifyGetRequest(app, basePath + '/', (_err, res) => {
       const model = res.body as TestModel;
       expect(model.id).to.equal(1);
     });
   });
 
   it('can handle get request to root controller`s method path', () => {
-    return verifyGetRequest(basePath + '/rootControllerMethodWithPath', (_err, res) => {
+    return verifyGetRequest(app, basePath + '/rootControllerMethodWithPath', (_err, res) => {
       const model = res.body as TestModel;
       expect(model.id).to.equal(1);
     });
   });
 
   it('can handle get request with no path argument', () => {
-    return verifyGetRequest(basePath + '/GetTest', (_err, res) => {
+    return verifyGetRequest(app, basePath + '/GetTest', (_err, res) => {
       const model = res.body as TestModel;
       expect(model.id).to.equal(1);
     });
   });
 
   it('can handle get request with path argument', () => {
-    return verifyGetRequest(basePath + '/GetTest/Current', (_err, res) => {
+    return verifyGetRequest(app, basePath + '/GetTest/Current', (_err, res) => {
       const model = res.body as TestModel;
       expect(model.id).to.equal(1);
     });
   });
 
   it('respects toJSON for class serialization', () => {
-    return verifyGetRequest(basePath + '/GetTest/SimpleClassWithToJSON', (_err, res) => {
+    return verifyGetRequest(app, basePath + '/GetTest/SimpleClassWithToJSON', (_err, res) => {
       const getterClass = res.body;
       expect(getterClass).to.haveOwnProperty('a');
       expect(getterClass.a).to.equal('hello, world');
@@ -63,7 +69,7 @@ describe('Express Server', () => {
   });
 
   it('can handle get request with collection return value', () => {
-    return verifyGetRequest(basePath + '/GetTest/Multi', (_err, res) => {
+    return verifyGetRequest(app, basePath + '/GetTest/Multi', (_err, res) => {
       const models = res.body as TestModel[];
       expect(models.length).to.equal(3);
       models.forEach(m => {
@@ -73,14 +79,14 @@ describe('Express Server', () => {
   });
 
   it('can handle get request with path and query parameters', () => {
-    return verifyGetRequest(basePath + `/GetTest/${1}/true/test?booleanParam=true&stringParam=test1234&numberParam=1234`, (_err, res) => {
+    return verifyGetRequest(app, basePath + `/GetTest/${1}/true/test?booleanParam=true&stringParam=test1234&numberParam=1234`, (_err, res) => {
       const model = res.body as TestModel;
       expect(model.id).to.equal(1);
     });
   });
 
   it('injects express request in parameters', () => {
-    return verifyGetRequest(basePath + `/GetTest/Request`, (_err, res) => {
+    return verifyGetRequest(app, basePath + `/GetTest/Request`, (_err, res) => {
       const model = res.body as TestModel;
       expect(model.id).to.equal(1);
       expect(model.stringValue).to.equal('fancyStringForContext');
@@ -89,6 +95,7 @@ describe('Express Server', () => {
 
   it('returns error if missing required query parameter', () => {
     return verifyGetRequest(
+      app,
       basePath + `/GetTest/${1}/true/test?booleanParam=true&stringParam=test1234`,
       (err: any, _res: any) => {
         const body = JSON.parse(err.text);
@@ -100,6 +107,7 @@ describe('Express Server', () => {
 
   it('returns error and custom error message', () => {
     return verifyGetRequest(
+      app,
       basePath + `/GetTest/${1}/true/test?booleanParam=true&numberParam=1234`,
       (err: any, _res: any) => {
         const body = JSON.parse(err.text);
@@ -114,7 +122,7 @@ describe('Express Server', () => {
     const boolValue = false;
     const stringValue = 'the-string';
 
-    return verifyGetRequest(basePath + `/GetTest/${numberValue}/${boolValue.toString()}/${stringValue}?booleanParam=true&stringParam=test1234&numberParam=1234`, (_err, res) => {
+    return verifyGetRequest(app, basePath + `/GetTest/${numberValue}/${boolValue.toString()}/${stringValue}?booleanParam=true&stringParam=test1234&numberParam=1234`, (_err, res) => {
       const model = res.body as TestModel;
       expect(model.numberValue).to.equal(numberValue);
       expect(model.boolValue).to.equal(boolValue);
@@ -126,7 +134,7 @@ describe('Express Server', () => {
     const numberValue = 10;
     const stringValue = 'the-string';
 
-    return verifyGetRequest(basePath + `/GetTest/1/true/testing?booleanParam=true&stringParam=test1234&numberParam=${numberValue}&optionalStringParam=${stringValue}`, (_err, res) => {
+    return verifyGetRequest(app, basePath + `/GetTest/1/true/testing?booleanParam=true&stringParam=test1234&numberParam=${numberValue}&optionalStringParam=${stringValue}`, (_err, res) => {
       const model = res.body as TestModel;
       expect(model.optionalString).to.equal(stringValue);
     });
@@ -137,7 +145,22 @@ describe('Express Server', () => {
     const boolValue = true;
     const stringValue = 'the-string';
 
-    return verifyGetRequest(basePath + `/GetTest/AllQueriesInOneObject?booleanParam=${boolValue.toString()}&stringParam=${stringValue}&numberParam=${numberValue}`, (_err, res) => {
+    return verifyGetRequest(app, basePath + `/GetTest/AllQueriesInOneObject?booleanParam=${boolValue.toString()}&stringParam=${stringValue}&numberParam=${numberValue}`, (_err, res) => {
+      const queryParams = res.body as TestModel;
+
+      expect(queryParams.numberValue).to.equal(numberValue);
+      expect(queryParams.boolValue).to.equal(boolValue);
+      expect(queryParams.stringValue).to.equal(stringValue);
+      expect(queryParams.optionalString).to.be.undefined;
+    });
+  });
+
+  it('parses queries parameters with a type alias', () => {
+    const numberValue = 10;
+    const boolValue = true;
+    const stringValue = 'the-string';
+
+    return verifyGetRequest(app, basePath + `/GetTest/AllQueriesInOneObjectWithTypeAlias?booleanParam=${boolValue.toString()}&stringParam=${stringValue}&numberParam=${numberValue}`, (_err, res) => {
       const queryParams = res.body as TestModel;
 
       expect(queryParams.numberValue).to.equal(numberValue);
@@ -154,7 +177,7 @@ describe('Express Server', () => {
       baz: true,
     };
 
-    return verifyGetRequest(basePath + `/GetTest/WildcardQueries?foo=${object.foo}&bar=${object.bar}&baz=${String(object.baz)}`, (_err, res) => {
+    return verifyGetRequest(app, basePath + `/GetTest/WildcardQueries?foo=${object.foo}&bar=${object.bar}&baz=${String(object.baz)}`, (_err, res) => {
       const queryParams = res.body as TestModel;
 
       expect(queryParams.anyType.foo).to.equal(object.foo);
@@ -171,6 +194,7 @@ describe('Express Server', () => {
     };
 
     return verifyGetRequest(
+      app,
       basePath + `/GetTest/TypedRecordQueries?foo=${object.foo}&bar=${object.bar}&baz=${String(object.baz)}`,
       (err, _res) => {
         const body = JSON.parse(err.text);
@@ -186,7 +210,7 @@ describe('Express Server', () => {
       bar: 10,
     };
 
-    return verifyGetRequest(basePath + `/GetTest/TypedRecordQueries?foo=${object.foo}&bar=${object.bar}`, (_err, res) => {
+    return verifyGetRequest(app, basePath + `/GetTest/TypedRecordQueries?foo=${object.foo}&bar=${object.bar}`, (_err, res) => {
       const queryParams = res.body as TestModel;
 
       expect(queryParams.anyType.foo).to.equal(Number(object.foo));
@@ -197,6 +221,7 @@ describe('Express Server', () => {
   describe('@Res', () => {
     it('Should return on @Res', () => {
       return verifyGetRequest(
+        app,
         basePath + '/GetTest/Res',
         (_err, res) => {
           const model = res.body as TestModel;
@@ -209,6 +234,7 @@ describe('Express Server', () => {
 
     it('Should return on @Res with alias', () => {
       return verifyGetRequest(
+        app,
         basePath + '/GetTest/Res_Alias',
         (_err, res) => {
           const model = res.body as TestModel;
@@ -222,6 +248,7 @@ describe('Express Server', () => {
     [400, 500].forEach(statusCode => {
       it('Should support multiple status codes with the same @Res structure', () => {
         return verifyGetRequest(
+          app,
           basePath + `/GetTest/MultipleStatusCodeRes?statusCode=${statusCode}`,
           (_err, res) => {
             const model = res.body as TestModel;
@@ -234,6 +261,7 @@ describe('Express Server', () => {
 
       it('Should support multiple status codes with the same @Res structure with alias', () => {
         return verifyGetRequest(
+          app,
           basePath + `/GetTest/MultipleStatusCodeRes_Alias?statusCode=${statusCode}`,
           (_err, res) => {
             const model = res.body as TestModel;
@@ -247,6 +275,7 @@ describe('Express Server', () => {
 
     it('Should not modify the response after headers sent', () => {
       return verifyGetRequest(
+        app,
         basePath + '/GetTest/MultipleRes',
         (_err, res) => {
           const model = res.body as TestModel;
@@ -259,6 +288,7 @@ describe('Express Server', () => {
 
     it('Should not modify the response after headers sent with alias', () => {
       return verifyGetRequest(
+        app,
         basePath + '/GetTest/MultipleRes_Alias',
         (_err, res) => {
           const model = res.body as TestModel;
@@ -270,16 +300,56 @@ describe('Express Server', () => {
     });
   });
 
-  it('parses buffer parameter', () => {
-    return verifyGetRequest(`${basePath}/GetTest/HandleBufferType?buffer=${base64image}`, (_err, _res) => {
-      return;
+  it('parses buffer parameter and returns the Buffer as binary', () => {
+    return verifyGetRequest(app, `${basePath}/GetTest/HandleBufferType?buffer=${base64image}`, (_err, res) => {
+      expect(res.type).to.equal('application/octet-stream');
+      expect(Buffer.from(res.body).toString()).to.equal('testbuffer');
     });
   });
 
   it('returns streamed responses', () => {
-    return verifyGetRequest(`${basePath}/GetTest/HandleStreamType`, (_err, res) => {
+    return verifyGetRequest(app, `${basePath}/GetTest/HandleStreamType`, (_err, res) => {
       expect(res.text).to.equal('testbuffer');
       return;
+    });
+  });
+
+  it('hands a stream error before any data to the error handler', () => {
+    return verifyGetRequest(
+      app,
+      `${basePath}/GetTest/HandleStreamFailure`,
+      (_err, res) => {
+        expect(res.body.message).to.equal('stream_test_error');
+      },
+      500,
+    );
+  });
+
+  it('aborts the connection on a stream error after data was sent', async () => {
+    const response = await getRawResponse(`${basePath}/GetTest/HandleStreamFailureMidTransfer`);
+
+    expect(response.statusCode).to.equal(200);
+    expect(response.body).to.equal('first chunk');
+    expect(response.complete).to.equal(false);
+  });
+
+  it('destroys the source stream when the client disconnects', async () => {
+    await withHttpServer(async port => {
+      await new Promise<void>((resolve, reject) => {
+        let receivedData = false;
+        const request = httpGet({ port, path: `${basePath}/GetTest/HandleEndlessStream` }, response => {
+          response.on('error', () => undefined);
+          response.once('data', () => {
+            receivedData = true;
+            request.destroy();
+          });
+        });
+        request.setTimeout(1000, () => request.destroy(new Error('stream request timed out')));
+        request.on('error', reject);
+        request.on('close', () => (receivedData ? resolve() : reject(new Error('stream closed before data arrived'))));
+      });
+      await delay(100);
+      expect(endlessStreamState.destroyed).to.equal(true);
     });
   });
 
@@ -288,7 +358,7 @@ describe('Express Server', () => {
 
     return Promise.all(
       invalidValues.map((value: any) => {
-        return verifyPostRequest(basePath + '/PostTest/Object', { obj: value }, (_err: any, _res: any) => null, 400);
+        return verifyPostRequest(app, basePath + '/PostTest/Object', { obj: value }, (_err: any, _res: any) => null, 400);
       }),
     );
   });
@@ -296,7 +366,7 @@ describe('Express Server', () => {
   it('parsed body parameters', () => {
     const data = getFakeModel();
 
-    return verifyPostRequest(basePath + '/PostTest', data, (_err: any, res: any) => {
+    return verifyPostRequest(app, basePath + '/PostTest', data, (_err: any, res: any) => {
       const model = res.body as TestModel;
       expect(model).to.deep.equal(model);
     });
@@ -317,7 +387,7 @@ describe('Express Server', () => {
       },
     };
 
-    return verifyPostRequest(basePath + '/PostTest', data, (_err: any, res: any) => {
+    return verifyPostRequest(app, basePath + '/PostTest', data, (_err: any, res: any) => {
       const resModel = res.body as TestModel;
       expect(resModel).to.deep.equal({
         ...model,
@@ -337,6 +407,7 @@ describe('Express Server', () => {
     const data = getFakeModel();
     const path = basePath + '/PostTest/WithDifferentReturnCode';
     return verifyPostRequest(
+      app,
       path,
       data,
       (_err, _res) => {
@@ -349,15 +420,55 @@ describe('Express Server', () => {
   it('parses class model as body parameter', () => {
     const data = getFakeClassModel();
 
-    return verifyPostRequest(basePath + '/PostTest/WithClassModel', data, (_err: any, res: any) => {
+    return verifyPostRequest(app, basePath + '/PostTest/WithClassModel', data, (_err: any, res: any) => {
       const model = res.body as TestClassModel;
       expect(model.id).to.equal(700); // this gets changed on the server
+    });
+  });
+
+  describe('optional body parameter', () => {
+    const path = basePath + '/PostTest/OptionalBody';
+
+    it('treats a request without a body as absent', () => {
+      return verifyRequest(
+        app,
+        (_err, res) => expect(res.body).to.deep.equal({ received: false }),
+        request => request.post(path),
+      );
+    });
+
+    it('validates a sent empty object', () => {
+      return verifyPostRequest(
+        app,
+        path,
+        {},
+        (_err, res) => {
+          expect(res.body.fields).to.have.property('body.foo');
+        },
+        400,
+      );
+    });
+
+    it('passes a sent object through', () => {
+      return verifyPostRequest(app, path, { foo: true }, (_err, res) => expect(res.body).to.deep.equal({ received: true }));
+    });
+  });
+
+  describe('required body parameter', () => {
+    it('passes a request without a body to a body of any type', () => {
+      return verifyRequest(
+        app,
+        () => undefined,
+        request => request.post(basePath + '/ParameterTest/ParamaterBodyAnyType'),
+        204,
+      );
     });
   });
 
   it('correctly handles OPTIONS requests', () => {
     const path = basePath + '/OptionsTest/Current';
     return verifyRequest(
+      app,
       (_err, res) => {
         expect(res.text).to.equal('');
       },
@@ -374,7 +485,7 @@ describe('Express Server', () => {
         const data = getFakeModel();
         data.stringValue = value;
 
-        return verifyPostRequest(basePath + '/PostTest', data, (_err: any, _res: any) => null, 400);
+        return verifyPostRequest(app, basePath + '/PostTest', data, (_err: any, _res: any) => null, 400);
       }),
     );
   });
@@ -384,6 +495,7 @@ describe('Express Server', () => {
     data.dateValue = '2016-01-01T00:00:00Z' as any;
 
     return verifyPostRequest(
+      app,
       basePath + '/PostTest',
       data,
       (_err: any, res: any) => {
@@ -395,6 +507,7 @@ describe('Express Server', () => {
 
   it('should parse valid date as query param', () => {
     return verifyGetRequest(
+      app,
       basePath + '/GetTest/DateParam?date=2016-01-01T00:00:00Z',
       (_err: any, res: any) => {
         expect(res.body.dateValue).to.equal('2016-01-01T00:00:00.000Z');
@@ -411,7 +524,7 @@ describe('Express Server', () => {
         const data = getFakeModel();
         data.dateValue = value;
 
-        return verifyPostRequest(basePath + '/PostTest', data, (_err: any, _res: any) => null, 400);
+        return verifyPostRequest(app, basePath + '/PostTest', data, (_err: any, _res: any) => null, 400);
       }),
     );
   });
@@ -424,13 +537,14 @@ describe('Express Server', () => {
         const data = getFakeModel();
         data.numberValue = value;
 
-        return verifyPostRequest(basePath + '/PostTest', data, (_err: any, _res: any) => null, 400);
+        return verifyPostRequest(app, basePath + '/PostTest', data, (_err: any, _res: any) => null, 400);
       }),
     );
   });
 
   it('returns error if missing required path parameter', () => {
     return verifyGetRequest(
+      app,
       basePath + `/GetTest/${1}/true?booleanParam=true&stringParam=test1234`,
       (err: any, _res: any) => {
         expect(err.text).to.contain('Cannot GET');
@@ -444,12 +558,13 @@ describe('Express Server', () => {
     data.dateValue = 1 as any;
 
     return verifyPostRequest(
+      app,
       basePath + '/PostTest',
       data,
       (err: any, _res: any) => {
         const body = JSON.parse(err.text);
         expect(body.fields['model.dateValue'].message).to.equal('invalid ISO 8601 datetime format, i.e. YYYY-MM-DDTHH:mm:ss');
-        expect(body.fields['model.dateValue'].value).to.equal(1);
+        expect(body.fields['model.dateValue'].value).to.be.undefined;
       },
       400,
     );
@@ -457,6 +572,7 @@ describe('Express Server', () => {
 
   it('returns error if thrown in controller', () => {
     return verifyGetRequest(
+      app,
       basePath + '/GetTest/ThrowsError',
       (err: any, _res: any) => {
         const body = JSON.parse(err.text);
@@ -469,6 +585,7 @@ describe('Express Server', () => {
   it('can invoke middlewares installed in routes and paths', () => {
     expect(stateOf('route')).to.be.undefined;
     return verifyGetRequest(
+      app,
       basePath + '/MiddlewareTestExpress/test1',
       (_err, _res) => {
         expect(stateOf('route')).to.be.true;
@@ -482,6 +599,7 @@ describe('Express Server', () => {
   it('can invoke middlewares in the order they are defined by controller class hierarchy', () => {
     expect(state()).to.be.empty;
     return verifyGetRequest(
+      app,
       basePath + '/MiddlewareHierarchyTestExpress/test1',
       (_err, _res) => {
         const expected = ['base', 'intermediate', 'route', 'test1', 'test2'];
@@ -494,6 +612,7 @@ describe('Express Server', () => {
   describe('Controller', () => {
     it('should normal status code', () => {
       return verifyGetRequest(
+        app,
         basePath + `/Controller/normalStatusCode`,
         (_err, res) => {
           expect(res.status).to.equal(200);
@@ -504,6 +623,7 @@ describe('Express Server', () => {
 
     it('should normal status code with false boolean result', () => {
       return verifyGetRequest(
+        app,
         basePath + `/Controller/falseStatusCode`,
         (_err, res) => {
           expect(res.status).to.equal(200);
@@ -514,6 +634,7 @@ describe('Express Server', () => {
 
     it('should normal status code with 0 result', () => {
       return verifyGetRequest(
+        app,
         basePath + `/Controller/zeroStatusCode`,
         (_err, res) => {
           expect(res.status).to.equal(200);
@@ -524,6 +645,7 @@ describe('Express Server', () => {
 
     it('should no content status code', () => {
       return verifyGetRequest(
+        app,
         basePath + `/Controller/noContentStatusCode`,
         (_err, res) => {
           expect(res.status).to.equal(204);
@@ -534,6 +656,7 @@ describe('Express Server', () => {
 
     it('should custom status code', () => {
       return verifyGetRequest(
+        app,
         basePath + `/Controller/customStatusCode`,
         (_err, res) => {
           expect(res.status).to.equal(205);
@@ -544,6 +667,7 @@ describe('Express Server', () => {
 
     it('should custom header', () => {
       return verifyGetRequest(
+        app,
         basePath + `/Controller/customHeader`,
         (_err, res) => {
           expect(res.status).to.equal(204);
@@ -557,6 +681,7 @@ describe('Express Server', () => {
 
     it('should unavailable for legal reasons status code', () => {
       return verifyGetRequest(
+        app,
         basePath + `/Controller/unavailableForLegalReasonsStatusCode`,
         (_err, res) => {
           expect(res.status).to.equal(451);
@@ -569,6 +694,7 @@ describe('Express Server', () => {
   describe('NoExtends', () => {
     it('should apply custom code from success response', () => {
       return verifyGetRequest(
+        app,
         basePath + `/NoExtends/customSuccessResponseCode`,
         (_err, res) => {
           expect(res.status).to.equal(202);
@@ -579,6 +705,7 @@ describe('Express Server', () => {
 
     it('should apply enum code from success response', () => {
       return verifyGetRequest(
+        app,
         basePath + `/NoExtends/enumSuccessResponseCode`,
         (_err, res) => {
           expect(res.status).to.equal(202);
@@ -589,6 +716,7 @@ describe('Express Server', () => {
 
     it('should ignore 2XX code range from success response', () => {
       return verifyGetRequest(
+        app,
         basePath + `/NoExtends/rangedSuccessResponse`,
         (_err, res) => {
           expect(res.status).to.equal(204);
@@ -601,6 +729,7 @@ describe('Express Server', () => {
   describe('Custom Content-Type', () => {
     it('should return custom content-type if given', () => {
       return verifyPostRequest(
+        app,
         basePath + '/MediaTypeTest/Custom',
         { name: 'foo' },
         (_err, res) => {
@@ -610,8 +739,91 @@ describe('Express Server', () => {
       );
     });
 
+    it('should send a string as-is when the controller set a non-JSON content-type', () => {
+      return verifyGetRequest(app, basePath + '/MediaTypeTest/Custom/security.txt', (_err, res) => {
+        expect(res.type).to.eq('text/plain');
+        expect(res.text).to.eq('Contact: mailto: security@example.com\nExpires: 2012-12-12T12:37:00.000Z');
+      });
+    });
+
+    it('should send a string as JSON when @Produces declares text/plain but no content-type is set', () => {
+      return verifyGetRequest(app, basePath + '/ExampleTest/ResponseExampleWithProduces', (_err, res) => {
+        expect(res.type).to.eq('application/json');
+        expect(res.text).to.eq('"test 1"');
+      });
+    });
+
+    it('should hand a raw octet-stream request body to the controller as a stream', () => {
+      const payload = Buffer.alloc(64 * 1024, 'a');
+      return verifyRequest(
+        app,
+        (_err, res) => {
+          expect(res.body).to.deep.eq({ length: payload.length });
+        },
+        request =>
+          request
+            .post(basePath + '/MediaTypeTest/Binary')
+            .set('Content-Type', 'application/octet-stream')
+            .send(payload),
+        200,
+      );
+    });
+
+    it('should hand a raw request body with a custom media type to the controller as a stream', () => {
+      const payload = Buffer.alloc(64 * 1024, 'a');
+      return verifyRequest(
+        app,
+        (_err, res) => {
+          expect(res.body).to.deep.eq({ length: payload.length });
+        },
+        request =>
+          request
+            .post(basePath + '/MediaTypeTest/Binary/Custom')
+            .set('Content-Type', 'image/png')
+            .send(payload),
+        200,
+      );
+    });
+
+    it('should reject a JSON body that a body parser consumed instead of passing the ended stream', () => {
+      return verifyRequest(
+        app,
+        (_err, res) => {
+          expect(res.status).to.eq(400);
+          expect(res.body.name).to.eq('ValidateError');
+          expect(Object.keys(res.body.fields)).to.deep.eq(['body']);
+        },
+        request => request.post(basePath + '/MediaTypeTest/Binary').send({ name: 'foo' }),
+        400,
+      );
+    });
+
+    it('should report a consumed body and an invalid query parameter together', () => {
+      return verifyRequest(
+        app,
+        (_err, res) => {
+          expect(res.body.name).to.eq('ValidateError');
+          expect(Object.keys(res.body.fields)).to.have.members(['body', 'tag']);
+        },
+        request => request.post(basePath + '/MediaTypeTest/Binary/Query?tag=abc').send({ name: 'foo' }),
+        400,
+      );
+    });
+
+    it('should hand an empty request body to the controller as an empty stream', () => {
+      return verifyRequest(
+        app,
+        (_err, res) => {
+          expect(res.body).to.deep.eq({ length: 0 });
+        },
+        request => request.post(basePath + '/MediaTypeTest/Binary').set('Content-Type', 'application/octet-stream'),
+        200,
+      );
+    });
+
     it('should return custom content-type based on "Accept" header', () => {
       return verifyRequest(
+        app,
         (_err, res) => {
           const { body, type } = res;
           expect(body.codename).to.eq('foo');
@@ -632,6 +844,7 @@ describe('Express Server', () => {
       const minDate = '2019-01-01';
       const maxDate = '2015-01-01';
       return verifyGetRequest(
+        app,
         basePath + `/Validate/parameter/date?minDateValue=${minDate}&maxDateValue=${maxDate}`,
         (_err, res) => {
           const { body } = res;
@@ -645,6 +858,7 @@ describe('Express Server', () => {
     it('should invalid minDate and maxDate validation of date type', () => {
       const date = '2017-01-01';
       return verifyGetRequest(
+        app,
         basePath + `/Validate/parameter/date?minDateValue=${date}&maxDateValue=${date}`,
         (err, _res) => {
           const body = JSON.parse(err.text);
@@ -661,6 +875,7 @@ describe('Express Server', () => {
       const minDate = '2019-01-01T00:00:00';
       const maxDate = '2015-01-01T00:00:00';
       return verifyGetRequest(
+        app,
         basePath + `/Validate/parameter/datetime?minDateValue=${minDate}&maxDateValue=${maxDate}`,
         (_err, res) => {
           const { body } = res;
@@ -674,6 +889,7 @@ describe('Express Server', () => {
     it('should invalid minDate and maxDate validation of datetime type', () => {
       const date = '2017-01-01T00:00:00';
       return verifyGetRequest(
+        app,
         basePath + `/Validate/parameter/datetime?minDateValue=${date}&maxDateValue=${date}`,
         (err, _res) => {
           const body = JSON.parse(err.text);
@@ -688,6 +904,7 @@ describe('Express Server', () => {
 
     it('should valid max and min validation of integer type', () => {
       return verifyGetRequest(
+        app,
         basePath + `/Validate/parameter/integer?value=6&value_max=2`,
         (_err, res) => {
           const { body } = res;
@@ -701,6 +918,7 @@ describe('Express Server', () => {
     it('should invalid max and min validation of integer type', () => {
       const value = 4;
       return verifyGetRequest(
+        app,
         basePath + `/Validate/parameter/integer?value=${value}&value_max=${value}`,
         (err, _res) => {
           const body = JSON.parse(err.text);
@@ -715,6 +933,7 @@ describe('Express Server', () => {
 
     it('should valid max and min validation of float type', () => {
       return verifyGetRequest(
+        app,
         basePath + `/Validate/parameter/float?minValue=5.6&maxValue=3.4`,
         (_err, res) => {
           const { body } = res;
@@ -728,6 +947,7 @@ describe('Express Server', () => {
     it('should invalid max and min validation of float type', () => {
       const value = 4.5;
       return verifyGetRequest(
+        app,
         basePath + `/Validate/parameter/float?minValue=${value}&maxValue=${value}`,
         (err, _res) => {
           const body = JSON.parse(err.text);
@@ -742,6 +962,7 @@ describe('Express Server', () => {
 
     it('should valid validation of boolean type', () => {
       return verifyGetRequest(
+        app,
         basePath + `/Validate/parameter/boolean?boolValue=true`,
         (_err, res) => {
           const { body } = res;
@@ -754,6 +975,7 @@ describe('Express Server', () => {
     it('should invalid validation of boolean type', () => {
       const value = 'true0001';
       return verifyGetRequest(
+        app,
         basePath + `/Validate/parameter/boolean?boolValue=${value}`,
         (err, _res) => {
           const body = JSON.parse(err.text);
@@ -766,6 +988,7 @@ describe('Express Server', () => {
 
     it('should valid minLength, maxLength and pattern (quoted/unquoted) validation of string type', () => {
       return verifyGetRequest(
+        app,
         basePath + `/Validate/parameter/string?minLength=abcdef&maxLength=ab&patternValue=aBcDf&quotedPatternValue=A`,
         (_err, res) => {
           const { body } = res;
@@ -782,6 +1005,7 @@ describe('Express Server', () => {
     it('should invalid minLength, maxLength and pattern (quoted/unquoted) validation of string type', () => {
       const value = '1234';
       return verifyGetRequest(
+        app,
         basePath + `/Validate/parameter/string?minLength=${value}&maxLength=${value}&patternValue=${value}&quotedPatternValue=A@`,
         (err, _res) => {
           const body = JSON.parse(err.text);
@@ -872,6 +1096,7 @@ describe('Express Server', () => {
       };
 
       return verifyPostRequest(
+        app,
         basePath + `/Validate/body`,
         bodyModel,
         (_err, res) => {
@@ -1007,46 +1232,47 @@ describe('Express Server', () => {
       } as any;
 
       return verifyPostRequest(
+        app,
         basePath + `/Validate/body`,
         bodyModel,
         (err, _res) => {
           const body = JSON.parse(err.text);
 
           expect(body.fields['body.floatValue'].message).to.equal('Invalid float error message.');
-          expect(body.fields['body.floatValue'].value).to.equal(bodyModel.floatValue);
+          expect(body.fields['body.floatValue'].value).to.be.undefined;
           expect(body.fields['body.doubleValue'].message).to.equal('Invalid double error message.');
-          expect(body.fields['body.doubleValue'].value).to.equal(bodyModel.doubleValue);
+          expect(body.fields['body.doubleValue'].value).to.be.undefined;
           expect(body.fields['body.intValue'].message).to.equal('invalid integer number');
-          expect(body.fields['body.intValue'].value).to.equal(bodyModel.intValue);
+          expect(body.fields['body.intValue'].value).to.be.undefined;
           expect(body.fields['body.longValue'].message).to.equal('Custom Required long number.');
-          expect(body.fields['body.longValue'].value).to.equal(bodyModel.longValue);
+          expect(body.fields['body.longValue'].value).to.be.undefined;
           expect(body.fields['body.booleanValue'].message).to.equal('invalid boolean value');
-          expect(body.fields['body.booleanValue'].value).to.equal(bodyModel.booleanValue);
+          expect(body.fields['body.booleanValue'].value).to.be.undefined;
 
           expect(body.fields['body.dateValue'].message).to.equal('invalid ISO 8601 date format, i.e. YYYY-MM-DD');
-          expect(body.fields['body.dateValue'].value).to.equal(bodyModel.dateValue);
+          expect(body.fields['body.dateValue'].value).to.be.undefined;
           expect(body.fields['body.datetimeValue'].message).to.equal('invalid ISO 8601 datetime format, i.e. YYYY-MM-DDTHH:mm:ss');
-          expect(body.fields['body.datetimeValue'].value).to.equal(bodyModel.datetimeValue);
+          expect(body.fields['body.datetimeValue'].value).to.be.undefined;
 
           expect(body.fields['body.numberMax10'].message).to.equal('max 10');
-          expect(body.fields['body.numberMax10'].value).to.equal(bodyModel.numberMax10);
+          expect(body.fields['body.numberMax10'].value).to.be.undefined;
           expect(body.fields['body.numberMin5'].message).to.equal('min 5');
-          expect(body.fields['body.numberMin5'].value).to.equal(bodyModel.numberMin5);
+          expect(body.fields['body.numberMin5'].value).to.be.undefined;
           expect(body.fields['body.stringMax10Lenght'].message).to.equal('maxLength 10');
-          expect(body.fields['body.stringMax10Lenght'].value).to.equal(bodyModel.stringMax10Lenght);
+          expect(body.fields['body.stringMax10Lenght'].value).to.be.undefined;
           expect(body.fields['body.stringMin5Lenght'].message).to.equal('minLength 5');
-          expect(body.fields['body.stringMin5Lenght'].value).to.equal(bodyModel.stringMin5Lenght);
+          expect(body.fields['body.stringMin5Lenght'].value).to.be.undefined;
           expect(body.fields['body.stringPatternAZaz'].message).to.equal("Not match in '^[a-zA-Z]+$'");
-          expect(body.fields['body.stringPatternAZaz'].value).to.equal(bodyModel.stringPatternAZaz);
+          expect(body.fields['body.stringPatternAZaz'].value).to.be.undefined;
 
           expect(body.fields['body.arrayMax5Item'].message).to.equal('maxItems 5');
-          expect(body.fields['body.arrayMax5Item'].value).to.deep.equal(bodyModel.arrayMax5Item);
+          expect(body.fields['body.arrayMax5Item'].value).to.be.undefined;
           expect(body.fields['body.arrayMin2Item'].message).to.equal('minItems 2');
-          expect(body.fields['body.arrayMin2Item'].value).to.deep.equal(bodyModel.arrayMin2Item);
+          expect(body.fields['body.arrayMin2Item'].value).to.be.undefined;
           expect(body.fields['body.arrayUniqueItem'].message).to.equal('required unique array');
-          expect(body.fields['body.arrayUniqueItem'].value).to.deep.equal(bodyModel.arrayUniqueItem);
+          expect(body.fields['body.arrayUniqueItem'].value).to.be.undefined;
           expect(body.fields['body.model'].message).to.equal('invalid object');
-          expect(body.fields['body.model'].value).to.deep.equal(bodyModel.model);
+          expect(body.fields['body.model'].value).to.be.undefined;
           expect(body.fields['body.mixedUnion'].message).to.equal(
             'Could not match the union against any of the items. ' +
               'Issues: [{"body.mixedUnion":{"message":"invalid string value","value":123}},' +
@@ -1056,40 +1282,40 @@ describe('Express Server', () => {
           expect(body.fields['body.singleBooleanEnum'].message).to.equal('should be one of the following; [true]');
 
           expect(body.fields['body.nestedObject.floatValue'].message).to.equal('Invalid float error message.');
-          expect(body.fields['body.nestedObject.floatValue'].value).to.equal(bodyModel.floatValue);
+          expect(body.fields['body.nestedObject.floatValue'].value).to.be.undefined;
           expect(body.fields['body.nestedObject.doubleValue'].message).to.equal('Invalid double error message.');
-          expect(body.fields['body.nestedObject.doubleValue'].value).to.equal(bodyModel.doubleValue);
+          expect(body.fields['body.nestedObject.doubleValue'].value).to.be.undefined;
           expect(body.fields['body.nestedObject.intValue'].message).to.equal('invalid integer number');
-          expect(body.fields['body.nestedObject.intValue'].value).to.equal(bodyModel.intValue);
+          expect(body.fields['body.nestedObject.intValue'].value).to.be.undefined;
           expect(body.fields['body.nestedObject.longValue'].message).to.equal('Custom Required long number.');
-          expect(body.fields['body.nestedObject.longValue'].value).to.equal(bodyModel.longValue);
+          expect(body.fields['body.nestedObject.longValue'].value).to.be.undefined;
           expect(body.fields['body.nestedObject.booleanValue'].message).to.equal('invalid boolean value');
-          expect(body.fields['body.nestedObject.booleanValue'].value).to.equal(bodyModel.booleanValue);
+          expect(body.fields['body.nestedObject.booleanValue'].value).to.be.undefined;
 
           expect(body.fields['body.nestedObject.dateValue'].message).to.equal('invalid ISO 8601 date format, i.e. YYYY-MM-DD');
-          expect(body.fields['body.nestedObject.dateValue'].value).to.equal(bodyModel.dateValue);
+          expect(body.fields['body.nestedObject.dateValue'].value).to.be.undefined;
           expect(body.fields['body.nestedObject.datetimeValue'].message).to.equal('invalid ISO 8601 datetime format, i.e. YYYY-MM-DDTHH:mm:ss');
-          expect(body.fields['body.nestedObject.datetimeValue'].value).to.equal(bodyModel.datetimeValue);
+          expect(body.fields['body.nestedObject.datetimeValue'].value).to.be.undefined;
 
           expect(body.fields['body.nestedObject.numberMax10'].message).to.equal('max 10');
-          expect(body.fields['body.nestedObject.numberMax10'].value).to.equal(bodyModel.numberMax10);
+          expect(body.fields['body.nestedObject.numberMax10'].value).to.be.undefined;
           expect(body.fields['body.nestedObject.numberMin5'].message).to.equal('min 5');
-          expect(body.fields['body.nestedObject.numberMin5'].value).to.equal(bodyModel.numberMin5);
+          expect(body.fields['body.nestedObject.numberMin5'].value).to.be.undefined;
           expect(body.fields['body.nestedObject.stringMax10Lenght'].message).to.equal('maxLength 10');
-          expect(body.fields['body.nestedObject.stringMax10Lenght'].value).to.equal(bodyModel.stringMax10Lenght);
+          expect(body.fields['body.nestedObject.stringMax10Lenght'].value).to.be.undefined;
           expect(body.fields['body.nestedObject.stringMin5Lenght'].message).to.equal('minLength 5');
-          expect(body.fields['body.nestedObject.stringMin5Lenght'].value).to.equal(bodyModel.stringMin5Lenght);
+          expect(body.fields['body.nestedObject.stringMin5Lenght'].value).to.be.undefined;
           expect(body.fields['body.nestedObject.stringPatternAZaz'].message).to.equal("Not match in '^[a-zA-Z]+$'");
-          expect(body.fields['body.nestedObject.stringPatternAZaz'].value).to.equal(bodyModel.stringPatternAZaz);
+          expect(body.fields['body.nestedObject.stringPatternAZaz'].value).to.be.undefined;
 
           expect(body.fields['body.nestedObject.arrayMax5Item'].message).to.equal('maxItems 5');
-          expect(body.fields['body.nestedObject.arrayMax5Item'].value).to.deep.equal(bodyModel.arrayMax5Item);
+          expect(body.fields['body.nestedObject.arrayMax5Item'].value).to.be.undefined;
           expect(body.fields['body.nestedObject.arrayMin2Item'].message).to.equal('minItems 2');
-          expect(body.fields['body.nestedObject.arrayMin2Item'].value).to.deep.equal(bodyModel.arrayMin2Item);
+          expect(body.fields['body.nestedObject.arrayMin2Item'].value).to.be.undefined;
           expect(body.fields['body.nestedObject.arrayUniqueItem'].message).to.equal('required unique array');
-          expect(body.fields['body.nestedObject.arrayUniqueItem'].value).to.deep.equal(bodyModel.arrayUniqueItem);
+          expect(body.fields['body.nestedObject.arrayUniqueItem'].value).to.be.undefined;
           expect(body.fields['body.nestedObject.model'].message).to.equal('invalid object');
-          expect(body.fields['body.nestedObject.model'].value).to.deep.equal(bodyModel.model);
+          expect(body.fields['body.nestedObject.model'].value).to.be.undefined;
           expect(body.fields['body.nestedObject.mixedUnion'].message).to.equal(
             'Could not match the union against any of the items. ' +
               'Issues: [{"body.nestedObject.mixedUnion":{"message":"invalid string value","value":123}},' +
@@ -1121,8 +1347,55 @@ describe('Express Server', () => {
       );
     });
 
+    describe('BodyProp', () => {
+      it('should valid body props validate', () => {
+        return verifyPostRequest(
+          app,
+          basePath + `/Validate/body-prop`,
+          { name: 'Nick Yang' },
+          (_err, res) => {
+            const { body } = res;
+
+            expect(body.name).to.equal('Nick Yang-validated');
+          },
+          200,
+        );
+      });
+
+      it('should invalid body props missing required field', () => {
+        return verifyPostRequest(
+          app,
+          basePath + `/Validate/body-prop`,
+          { 'incorrect-field': 'incorrect' },
+          (err, _res) => {
+            const body = JSON.parse(err.text);
+
+            expect(body.fields['body.name'].message).to.equal("'name' is required");
+            expect(body.fields['body.name'].value).to.be.undefined;
+          },
+          400,
+        );
+      });
+
+      it('should invalid body props incorrect type', () => {
+        return verifyPostRequest(
+          app,
+          basePath + `/Validate/body-prop`,
+          { name: 1234 },
+          (err, _res) => {
+            const body = JSON.parse(err.text);
+
+            expect(body.fields['body.name'].message).to.equal('invalid string value');
+            expect(body.fields['body.name'].value).to.be.undefined;
+          },
+          400,
+        );
+      });
+    });
+
     it('should custom required error message', () => {
       return verifyGetRequest(
+        app,
         basePath + `/Validate/parameter/customRequiredErrorMsg`,
         (err, _res) => {
           const body = JSON.parse(err.text);
@@ -1135,6 +1408,7 @@ describe('Express Server', () => {
     it('should custom invalid datatype error message', () => {
       const value = '112ab';
       return verifyGetRequest(
+        app,
         basePath + `/Validate/parameter/custominvalidErrorMsg?longValue=${value}`,
         (err, _res) => {
           const body = JSON.parse(err.text);
@@ -1150,7 +1424,7 @@ describe('Express Server', () => {
         key2: 1,
         key3: -1,
       };
-      return verifyPostRequest(basePath + '/Validate/map', data, (_err, res) => {
+      return verifyPostRequest(app, basePath + '/Validate/map', data, (_err, res) => {
         const response = res.body as number[];
         expect(response.sort()).to.eql([-1, 0, 1]);
       });
@@ -1163,6 +1437,7 @@ describe('Express Server', () => {
         key3: '-val1',
       };
       return verifyPostRequest(
+        app,
         basePath + '/Validate/map',
         data,
         (err, _res) => {
@@ -1179,7 +1454,7 @@ describe('Express Server', () => {
         key2: 1,
         key3: -1,
       };
-      return verifyPostRequest(basePath + '/Validate/mapAny', data, (_err, res) => {
+      return verifyPostRequest(app, basePath + '/Validate/mapAny', data, (_err, res) => {
         const response = res.body as any[];
         expect(response.sort()).to.eql([-1, '0', 1]);
       });
@@ -1193,7 +1468,7 @@ describe('Express Server', () => {
         string: '',
         zero: 0,
       };
-      return verifyPostRequest(basePath + '/Validate/mapAny', data, (_err, res) => {
+      return verifyPostRequest(app, basePath + '/Validate/mapAny', data, (_err, res) => {
         const response = res.body as any[];
         expect(response.sort()).to.eql([[], '', 0, false, null]);
       });
@@ -1207,27 +1482,28 @@ describe('Express Server', () => {
 
     describe('Only API key', () => {
       it('returns the correct user for user id 1', () => {
-        return verifyGetRequest(basePath + '/SecurityTest?access_token=abc123456', (_err, res) => {
+        return verifyGetRequest(app, basePath + '/SecurityTest?access_token=abc123456', (_err, res) => {
           const model = res.body as UserResponseModel;
           expect(model.id).to.equal(1);
         });
       });
 
       it('returns the correct user for user id 2', () => {
-        return verifyGetRequest(basePath + '/SecurityTest?access_token=xyz123456', (_err, res) => {
+        return verifyGetRequest(app, basePath + '/SecurityTest?access_token=xyz123456', (_err, res) => {
           const model = res.body as UserResponseModel;
           expect(model.id).to.equal(2);
         });
       });
 
       it('returns response with header set in authentication middleware', () => {
-        return verifyGetRequest(basePath + '/SecurityTest?access_token=def123456', (_err, res) => {
+        return verifyGetRequest(app, basePath + '/SecurityTest?access_token=def123456', (_err, res) => {
           expect(res.headers['some-header']).to.equal('someValueFromAuthenticationMiddleware');
         });
       });
 
       it('returns custom response set in authentication middleware', () => {
         return verifyGetRequest(
+          app,
           basePath + '/SecurityTest?access_token=ghi123456',
           (_err, res) => {
             expect(res.text).to.equal('some custom response');
@@ -1237,24 +1513,241 @@ describe('Express Server', () => {
       });
 
       it('returns 401 for an invalid key', () => {
-        return verifyGetRequest(basePath + '/SecurityTest?access_token=invalid', emptyHandler, 401);
+        return verifyGetRequest(app, basePath + '/SecurityTest?access_token=invalid', emptyHandler, 401);
       });
+    });
+
+    describe('Optional security (empty entry)', () => {
+      const anonymous = '/SecurityTest/ApiKeyOrAnonymous';
+
+      it('passes the user when the API key is valid', () => {
+        return verifyGetRequest(app, basePath + anonymous + '?access_token=abc123456', (_err, res) => {
+          expect(res.body.id).to.equal(1);
+        });
+      });
+
+      it('continues without a user when no credentials are sent', () => {
+        return verifyGetRequest(
+          app,
+          basePath + anonymous,
+          (_err, res) => {
+            expect(res.body.name).to.equal('anonymous');
+          },
+          200,
+        );
+      });
+
+      it('returns 401 when the API key is invalid', () => {
+        return verifyGetRequest(app, basePath + anonymous + '?access_token=invalid', emptyHandler, 401);
+      });
+
+      it('returns 401 when one scheme has no credentials and another has invalid ones', () => {
+        return verifyGetRequest(app, basePath + '/SecurityTest/ApiKeyOrOauthOrAnonymous?tsoa=invalid', emptyHandler, 401);
+      });
+
+      it('reports the invalid credential, not the scheme without credentials', () => {
+        return verifyGetRequest(
+          app,
+          basePath + '/SecurityTest/ApiKeyOrOauthOrAnonymous?access_token=invalid',
+          err => {
+            expect(JSON.parse(err.text).message).to.equal('api_key');
+          },
+          401,
+        );
+      });
+
+      it('returns 401 when a scheme rejects with an unrelated error named MissingCredentialsError', () => {
+        return verifyGetRequest(app, basePath + '/SecurityTest/ApiKeyOrOauthOrAnonymous?tsoa=named-error', emptyHandler, 401);
+      });
+
+      it('continues without a user when all schemes have no credentials', () => {
+        return verifyGetRequest(
+          app,
+          basePath + '/SecurityTest/ApiKeyOrOauthOrAnonymous',
+          (_err, res) => {
+            expect(res.body.name).to.equal('anonymous');
+          },
+          200,
+        );
+      });
+
+      it('returns 401 when an AND group has one missing and one invalid credential', () => {
+        return verifyGetRequest(app, basePath + '/SecurityTest/ApiKeyAndOauthOrAnonymous?tsoa=invalid', emptyHandler, 401);
+      });
+
+      it('returns 401 when an AND group has a missing credential and a slower invalid one', () => {
+        return verifyGetRequest(app, basePath + '/SecurityTest/ApiKeyAndOauthOrAnonymous?tsoa=slow-invalid', emptyHandler, 401);
+      });
+
+      it('passes the user of the second scheme when only its credentials are sent', () => {
+        return verifyGetRequest(
+          app,
+          basePath + '/SecurityTest/ApiKeyOrOauthOrAnonymous?tsoa=abc123456',
+          (_err, res) => {
+            expect(res.body).to.deep.equal({});
+          },
+          200,
+        );
+      });
+
+      it('continues without a user when an AND group has one valid and one missing credential', () => {
+        return verifyGetRequest(
+          app,
+          basePath + '/SecurityTest/ApiKeyAndOauthOrAnonymous?tsoa=abc123456',
+          (_err, res) => {
+            expect(res.body.name).to.equal('anonymous');
+          },
+          200,
+        );
+      });
+
+      it('passes the user when every member of an AND group is valid', () => {
+        return verifyGetRequest(
+          app,
+          basePath + '/SecurityTest/ApiKeyAndOauthOrAnonymous?access_token=abc123456&tsoa=abc123456',
+          (_err, res) => {
+            expect(res.body.name).to.equal('Ironman');
+          },
+          200,
+        );
+      });
+
+      it('continues without a user for controller-level optional security', () => {
+        return verifyGetRequest(
+          app,
+          basePath + '/OptionalSecurityTest',
+          (_err, res) => {
+            expect(res.body.name).to.equal('anonymous');
+          },
+          200,
+        );
+      });
+
+      it('passes the user for controller-level optional security', () => {
+        return verifyGetRequest(
+          app,
+          basePath + '/OptionalSecurityTest?access_token=abc123456',
+          (_err, res) => {
+            expect(res.body.name).to.equal('Ironman');
+          },
+          200,
+        );
+      });
+
+      it('returns 401 for controller-level security without credentials', () => {
+        return verifyGetRequest(app, basePath + '/OverriddenSecurityTest', emptyHandler, 401);
+      });
+
+      it('continues without a user when a method-level empty entry overrides controller security', () => {
+        return verifyGetRequest(
+          app,
+          basePath + '/OverriddenSecurityTest/Anonymous',
+          (_err, res) => {
+            expect(res.body.name).to.equal('anonymous');
+          },
+          200,
+        );
+      });
+
+      it('keeps the response a slower AND group member sent before rejecting', () => {
+        return verifyGetRequest(
+          app,
+          basePath + '/SecurityTest/ApiKeyAndOauthOrAnonymous?tsoa=slow-custom-response',
+          (_err, res) => {
+            expect(res.text).to.equal('some custom response');
+          },
+          403,
+        );
+      });
+
+      it('keeps the response an authentication function sent before rejecting with missing credentials', () => {
+        return verifyGetRequest(
+          app,
+          basePath + '/SecurityTest/ApiKeyAndOauthOrAnonymous?tsoa=slow-custom-response-missing',
+          (_err, res) => {
+            expect(res.text).to.equal('some custom response');
+          },
+          403,
+        );
+      });
+
+      it('returns 200 for a route with only an empty security entry', () => {
+        return verifyGetRequest(
+          app,
+          basePath + '/SecurityTest/AnonymousOnly',
+          (_err, res) => {
+            expect(res.body.name).to.equal('anonymous');
+          },
+          200,
+        );
+      });
+
+      it('leaves a response that another middleware already ended alone', async () => {
+        const endedApp = express();
+        endedApp.use((_req, res, next) => {
+          res.end('ended early');
+          next();
+        });
+        (RegisterRoutes as (app: express.Express) => void)(endedApp);
+        const rejections: unknown[] = [];
+        const record = (reason: unknown) => rejections.push(reason);
+        process.on('unhandledRejection', record);
+
+        try {
+          await verifyGetRequest(
+            endedApp,
+            basePath + '/SecurityTest/AnonymousOnly',
+            (_err, res) => {
+              expect(res.text).to.equal('ended early');
+            },
+            200,
+          );
+          await delay(20);
+
+          expect(rejections).to.deep.equal([]);
+        } finally {
+          process.off('unhandledRejection', record);
+        }
+      });
+
+      for (const kind of ['null', 'string']) {
+        it(`returns 401 when a later AND group member rejects with a ${kind} value`, () => {
+          return verifyGetRequest(app, basePath + `/SecurityTest/ApiKeyAndOauthOrAnonymous?tsoa=${kind}-rejection`, emptyHandler, 401);
+        });
+      }
+
+      for (const [description, token, status] of [
+        ['without a status', 'frozen', 401],
+        ['with a status', 'frozen-status', 403],
+      ] as const) {
+        it(`answers a frozen error ${description}`, () => {
+          return verifyGetRequest(
+            app,
+            basePath + `/SecurityTest/ApiKeyOrOauthOrAnonymous?access_token=${token}`,
+            (_err, res) => {
+              expect(res.body.message).to.equal('api_key');
+            },
+            status,
+          );
+        });
+      }
     });
 
     describe('API key or tsoa auth', () => {
       it('returns 200 if the API key is correct', () => {
         const path = '/SecurityTest/OauthOrApiKey?access_token=abc123456&tsoa=invalid';
-        return verifyGetRequest(basePath + path, emptyHandler, 200);
+        return verifyGetRequest(app, basePath + path, emptyHandler, 200);
       });
 
       it('returns 200 if tsoa auth is correct', () => {
         const path = '/SecurityTest/OauthOrApiKey?access_token=invalid&tsoa=abc123456';
-        return verifyGetRequest(basePath + path, emptyHandler, 200);
+        return verifyGetRequest(app, basePath + path, emptyHandler, 200);
       });
 
       it('returns 401 if neither API key nor tsoa auth are correct, last error to resolve is returned', () => {
         const path = '/SecurityTest/OauthOrApiKey?access_token=invalid&tsoa=invalid';
         return verifyGetRequest(
+          app,
           basePath + path,
           err => {
             expect(JSON.parse(err.text).message).to.equal('api_key');
@@ -1267,24 +1760,24 @@ describe('Express Server', () => {
     describe('API key and tsoa auth', () => {
       it('returns 200 if API and tsoa auth are correct', () => {
         const path = '/SecurityTest/OauthAndApiKey?access_token=abc123456&tsoa=abc123456';
-        return verifyGetRequest(basePath + path, emptyHandler, 200);
+        return verifyGetRequest(app, basePath + path, emptyHandler, 200);
       });
 
       it('returns 401 if API key is incorrect', () => {
         const path = '/SecurityTest/OauthAndApiKey?access_token=abc123456&tsoa=invalid';
-        return verifyGetRequest(basePath + path, emptyHandler, 401);
+        return verifyGetRequest(app, basePath + path, emptyHandler, 401);
       });
 
       it('returns 401 if tsoa auth is incorrect', () => {
         const path = '/SecurityTest/OauthAndApiKey?access_token=invalid&tsoa=abc123456';
-        return verifyGetRequest(basePath + path, emptyHandler, 401);
+        return verifyGetRequest(app, basePath + path, emptyHandler, 401);
       });
     });
   });
 
   describe('Parameter data', () => {
     it('parses query parameters', () => {
-      return verifyGetRequest(basePath + '/ParameterTest/Query?firstname=Tony&last_name=Stark&age=45&weight=82.1&human=true&gender=MALE&nicknames=Ironman&nicknames=Iron Man', (_err, res) => {
+      return verifyGetRequest(app, basePath + '/ParameterTest/Query?firstname=Tony&last_name=Stark&age=45&weight=82.1&human=true&gender=MALE&nicknames=Ironman&nicknames=Iron Man', (_err, res) => {
         const model = res.body as ParameterTestModel;
         expect(model.firstname).to.equal('Tony');
         expect(model.lastname).to.equal('Stark');
@@ -1297,7 +1790,7 @@ describe('Express Server', () => {
     });
 
     it('parses queries parameters', () => {
-      return verifyGetRequest(basePath + '/ParameterTest/Queries?firstname=Tony&lastname=Stark&age=45&weight=82.1&human=true&gender=MALE&nicknames=Ironman&nicknames=Iron Man', (_err, res) => {
+      return verifyGetRequest(app, basePath + '/ParameterTest/Queries?firstname=Tony&lastname=Stark&age=45&weight=82.1&human=true&gender=MALE&nicknames=Ironman&nicknames=Iron Man', (_err, res) => {
         const model = res.body as ParameterTestModel;
         expect(model.firstname).to.equal('Tony');
         expect(model.lastname).to.equal('Stark');
@@ -1310,7 +1803,7 @@ describe('Express Server', () => {
     });
 
     it('parses path parameters', () => {
-      return verifyGetRequest(basePath + '/ParameterTest/Path/Tony/Stark/45/82.1/true/MALE', (_err, res) => {
+      return verifyGetRequest(app, basePath + '/ParameterTest/Path/Tony/Stark/45/82.1/true/MALE', (_err, res) => {
         const model = res.body as ParameterTestModel;
         expect(model.firstname).to.equal('Tony');
         expect(model.lastname).to.equal('Stark');
@@ -1323,6 +1816,7 @@ describe('Express Server', () => {
 
     it('parses header parameters', () => {
       return verifyRequest(
+        app,
         (_err, res) => {
           const model = res.body as ParameterTestModel;
           expect(model.firstname).to.equal('Tony');
@@ -1348,6 +1842,7 @@ describe('Express Server', () => {
 
     it('invalid header parameters have expected errors', () => {
       return verifyRequest(
+        app,
         (err, _res) => {
           const error = JSON.parse(err.text);
           expect(error.fields.firstname.message).to.equal("'firstname' is required");
@@ -1372,7 +1867,7 @@ describe('Express Server', () => {
     });
 
     it('parses request parameters', () => {
-      return verifyGetRequest(basePath + '/ParameterTest/Request?firstname=Tony&lastname=Stark&age=45&weight=82.1&human=true&gender=MALE', (_err, res) => {
+      return verifyGetRequest(app, basePath + '/ParameterTest/Request?firstname=Tony&lastname=Stark&age=45&weight=82.1&human=true&gender=MALE', (_err, res) => {
         const model = res.body as ParameterTestModel;
         expect(model.firstname).to.equal('Tony');
         expect(model.lastname).to.equal('Stark');
@@ -1391,7 +1886,7 @@ describe('Express Server', () => {
         human: true,
         weight: 50,
       };
-      return verifyPostRequest(`${basePath}/ParameterTest/RequestProps`, data, (_err, res) => {
+      return verifyPostRequest(app, `${basePath}/ParameterTest/RequestProps`, data, (_err, res) => {
         const model = res.body as ParameterTestModel;
         expect(model.age).to.equal(26);
         expect(model.firstname).to.equal('Nick');
@@ -1411,7 +1906,7 @@ describe('Express Server', () => {
         lastname: 'Stark',
         weight: 82.1,
       };
-      return verifyPostRequest(basePath + '/ParameterTest/Body', data, (_err, res) => {
+      return verifyPostRequest(app, basePath + '/ParameterTest/Body', data, (_err, res) => {
         const model = res.body as ParameterTestModel;
         expect(model.firstname).to.equal('Tony');
         expect(model.lastname).to.equal('Stark');
@@ -1431,7 +1926,7 @@ describe('Express Server', () => {
         lastname: 'Stark',
         weight: 82.1,
       };
-      return verifyPostRequest(basePath + '/ParameterTest/BodyProps', data, (_err, res) => {
+      return verifyPostRequest(app, basePath + '/ParameterTest/BodyProps', data, (_err, res) => {
         const model = res.body as ParameterTestModel;
         expect(model.firstname).to.equal('Tony');
         expect(model.lastname).to.equal('Stark');
@@ -1452,6 +1947,7 @@ describe('Express Server', () => {
         weight: 'hello',
       };
       return verifyPostRequest(
+        app,
         basePath + '/ParameterTest/BodyProps',
         data,
         (err, _res) => {
@@ -1470,28 +1966,28 @@ describe('Express Server', () => {
     });
 
     it('can get request with generic type', () => {
-      return verifyGetRequest(basePath + '/GetTest/GenericModel', (_err, res) => {
+      return verifyGetRequest(app, basePath + '/GetTest/GenericModel', (_err, res) => {
         const model = res.body as GenericModel<TestModel>;
         expect(model.result.id).to.equal(1);
       });
     });
 
     it('can get request with generic array', () => {
-      return verifyGetRequest(basePath + '/GetTest/GenericModelArray', (_err, res) => {
+      return verifyGetRequest(app, basePath + '/GetTest/GenericModelArray', (_err, res) => {
         const model = res.body as GenericModel<TestModel[]>;
         expect(model.result[0].id).to.equal(1);
       });
     });
 
     it('can get request with generic primative type', () => {
-      return verifyGetRequest(basePath + '/GetTest/GenericPrimitive', (_err, res) => {
+      return verifyGetRequest(app, basePath + '/GetTest/GenericPrimitive', (_err, res) => {
         const model = res.body as GenericModel<string>;
         expect(model.result).to.equal('a string');
       });
     });
 
     it('can get request with generic primative array', () => {
-      return verifyGetRequest(basePath + '/GetTest/GenericPrimitiveArray', (_err, res) => {
+      return verifyGetRequest(app, basePath + '/GetTest/GenericPrimitiveArray', (_err, res) => {
         const model = res.body as GenericModel<string[]>;
         expect(model.result[0]).to.equal('string one');
       });
@@ -1502,7 +1998,7 @@ describe('Express Server', () => {
         name: 'something',
         value: getFakeModel(),
       };
-      return verifyPostRequest(basePath + '/PostTest/GenericBody', data, (_err, res) => {
+      return verifyPostRequest(app, basePath + '/PostTest/GenericBody', data, (_err, res) => {
         const model = res.body as TestModel;
         expect(model.id).to.equal(1);
       });
@@ -1513,8 +2009,9 @@ describe('Express Server', () => {
     it('parses path parameters from the controller description', () => {
       const mainResourceId = 'main-123';
 
-      return verifyGetRequest(basePath + `/SubResourceTest/${mainResourceId}/SubResource`, (_err, res) => {
-        expect(res.text).to.equal(mainResourceId);
+      return verifyGetRequest(app, basePath + `/SubResourceTest/${mainResourceId}/SubResource`, (_err, res) => {
+        expect(res.type).to.equal('application/json');
+        expect(res.body).to.equal(mainResourceId);
       });
     });
 
@@ -1522,16 +2019,19 @@ describe('Express Server', () => {
       const mainResourceId = 'main-123';
       const subResourceId = 'sub-456';
 
-      return verifyGetRequest(basePath + `/SubResourceTest/${mainResourceId}/SubResource/${subResourceId}`, (_err, res) => {
-        expect(res.text).to.equal(`${mainResourceId}:${subResourceId}`);
+      return verifyGetRequest(app, basePath + `/SubResourceTest/${mainResourceId}/SubResource/${subResourceId}`, (_err, res) => {
+        expect(res.type).to.equal('application/json');
+        expect(res.body).to.equal(`${mainResourceId}:${subResourceId}`);
       });
     });
   });
 
-  describe('file upload', () => {
+  describe('file upload', function () {
+    this.timeout(15_000);
+
     it('can post a file', () => {
       const formData = { someFile: '@../package.json' };
-      return verifyFileUploadRequest(basePath + '/PostTest/File', formData, (_err, res) => {
+      return verifyFileUploadRequest(app, basePath + '/PostTest/File', formData, (_err, res) => {
         const packageJsonBuffer = readFileSync(resolve(__dirname, '../package.json'));
         const returnedBuffer = Buffer.from(res.body.buffer);
         expect(res.body).to.not.be.undefined;
@@ -1545,33 +2045,47 @@ describe('Express Server', () => {
 
     it('can post a file without name', () => {
       const formData = { aFile: '@../package.json' };
-      return verifyFileUploadRequest(basePath + '/PostTest/FileWithoutName', formData, (_err, res) => {
+      return verifyFileUploadRequest(app, basePath + '/PostTest/FileWithoutName', formData, (_err, res) => {
         expect(res.body).to.not.be.undefined;
         expect(res.body.fieldname).to.equal('aFile');
       });
     });
 
-    it('cannot post a file with wrong attribute name', async () => {
+    it('cannot post a file with wrong attribute name', () => {
       const formData = { wrongAttributeName: '@../package.json' };
-      verifyFileUploadRequest(basePath + '/PostTest/File', formData, (_err, res) => {
-        expect(res.status).to.equal(500);
-        expect(res.text).to.equal('{"message":"Unexpected file field","name":"MulterError","status":500}');
-      });
+      return verifyFileUploadRequest(
+        app,
+        basePath + '/PostTest/File',
+        formData,
+        (_err, res) => {
+          expect(res.status).to.equal(500);
+          expect(res.body).to.deep.include({ name: 'MulterError', status: 500 });
+          expect(res.body.message).to.be.oneOf(['Unexpected field', 'Unexpected file field']);
+        },
+        500,
+      );
     });
 
-    it('cannot post a file with no file', async () => {
+    it('cannot post a file with no file', () => {
       const formData = { notAFileAttribute: 'not a file' };
-      verifyFileUploadRequest(basePath + '/PostTest/File', formData, (_err, res) => {
-        expect(res.status).to.equal(400);
-        expect(res.text).to.equal('{"fields":{"someFile":{"message":"\'someFile\' is required"}},"message":"An error occurred during the request.","name":"ValidateError","status":400}');
-      });
+      return verifyFileUploadRequest(
+        app,
+        basePath + '/PostTest/File',
+        formData,
+        (_err, res) => {
+          expect(res.status).to.equal(400);
+          expect(res.text).to.equal('{"fields":{"someFile":{"message":"\'someFile\' is required"}},"message":"An error occurred during the request.","name":"ValidateError","status":400}');
+        },
+        400,
+      );
     });
 
-    it('can post a file with no file', async () => {
+    it('can post a file with no file', () => {
       const formData = { notAFileAttribute: 'not a file' };
-      verifyFileUploadRequest(basePath + '/PostTest/FileOptional', formData, (_err, res) => {
+      return verifyFileUploadRequest(app, basePath + '/PostTest/FileOptional', formData, (_err, res) => {
         expect(res.status).to.equal(200);
-        expect(res.text).to.equal('no file');
+        expect(res.type).to.equal('application/json');
+        expect(res.body).to.equal('no file');
       });
     });
 
@@ -1582,7 +2096,7 @@ describe('Express Server', () => {
         someFiles: ['@../package.json', '@../tsconfig.json'],
       };
 
-      return verifyFileUploadRequest(basePath + '/PostTest/ManyFilesAndFormFields', formData, (_err, res) => {
+      return verifyFileUploadRequest(app, basePath + '/PostTest/ManyFilesAndFormFields', formData, (_err, res) => {
         for (const file of res.body as File[]) {
           const packageJsonBuffer = readFileSync(resolve(__dirname, `../${file.originalname}`));
           const returnedBuffer = Buffer.from(file.buffer);
@@ -1603,7 +2117,7 @@ describe('Express Server', () => {
         someFiles: ['@../package.json'],
       };
 
-      return verifyFileUploadRequest(basePath + '/PostTest/ManyFilesAndFormFields', formData, (_err, res) => {
+      return verifyFileUploadRequest(app, basePath + '/PostTest/ManyFilesAndFormFields', formData, (_err, res) => {
         expect(res.body).to.be.length(1);
       });
     });
@@ -1613,7 +2127,7 @@ describe('Express Server', () => {
         file_a: '@../package.json',
         file_b: '@../tsconfig.json',
       };
-      return verifyFileUploadRequest(`${basePath}/PostTest/ManyFilesInDifferentFields`, formData, (_err, res) => {
+      return verifyFileUploadRequest(app, `${basePath}/PostTest/ManyFilesInDifferentFields`, formData, (_err, res) => {
         for (const file of res.body as File[]) {
           const packageJsonBuffer = readFileSync(resolve(__dirname, `../${file.originalname}`));
           const returnedBuffer = Buffer.from(file.buffer);
@@ -1633,7 +2147,7 @@ describe('Express Server', () => {
         file_b: '@../tsoa.json',
         files_c: ['@../tsconfig.json', '@../package.json'],
       };
-      return verifyFileUploadRequest(`${basePath}/PostTest/ManyFilesInDifferentArrayFields`, formData, (_err, res) => {
+      return verifyFileUploadRequest(app, `${basePath}/PostTest/ManyFilesInDifferentArrayFields`, formData, (_err, res) => {
         for (const fileList of res.body as File[][]) {
           for (const file of fileList) {
             const packageJsonBuffer = readFileSync(resolve(__dirname, `../${file.originalname}`));
@@ -1654,7 +2168,7 @@ describe('Express Server', () => {
         username: 'test',
         avatar: '@../tsconfig.json',
       };
-      return verifyFileUploadRequest(`${basePath}/PostTest/MixedFormDataWithFilesContainsOptionalFile`, formData, (_err, res) => {
+      return verifyFileUploadRequest(app, `${basePath}/PostTest/MixedFormDataWithFilesContainsOptionalFile`, formData, (_err, res) => {
         const file = res.body.avatar;
         const packageJsonBuffer = readFileSync(resolve(__dirname, `../${file.originalname}`));
         const returnedBuffer = Buffer.from(file.buffer);
@@ -1675,7 +2189,7 @@ describe('Express Server', () => {
         avatar: '@../tsconfig.json',
         optionalAvatar: '@../package.json',
       };
-      return verifyFileUploadRequest(`${basePath}/PostTest/MixedFormDataWithFilesContainsOptionalFile`, formData, (_err, res) => {
+      return verifyFileUploadRequest(app, `${basePath}/PostTest/MixedFormDataWithFilesContainsOptionalFile`, formData, (_err, res) => {
         expect(res.body.username).to.equal(formData.username);
         for (const fieldName of ['avatar', 'optionalAvatar']) {
           const file = res.body[fieldName];
@@ -1690,68 +2204,7 @@ describe('Express Server', () => {
         }
       });
     });
-
-    function verifyFileUploadRequest(
-      path: string,
-      formData: any,
-      verifyResponse: (err: any, res: request.Response) => any = () => {
-        /**/
-      },
-      expectedStatus?: number,
-    ) {
-      return verifyRequest(
-        verifyResponse,
-        request =>
-          Object.keys(formData).reduce((req, key) => {
-            const values = [].concat(formData[key]);
-            values.forEach((v: string) => {
-              if (v.startsWith('@')) {
-                req.attach(key, resolve(__dirname, v.slice(1)));
-              } else {
-                req.field(key, v);
-              }
-            });
-            return req;
-          }, request.post(path)),
-        expectedStatus,
-      );
-    }
   });
-
-  function verifyGetRequest(path: string, verifyResponse: (err: any, res: request.Response) => any, expectedStatus?: number) {
-    return verifyRequest(verifyResponse, request => request.get(path), expectedStatus);
-  }
-
-  function verifyPostRequest(path: string, data: any, verifyResponse: (err: any, res: request.Response) => any, expectedStatus?: number) {
-    return verifyRequest(verifyResponse, request => request.post(path).send(data), expectedStatus);
-  }
-
-  function verifyRequest(verifyResponse: (err: any, res: request.Response) => any, methodOperation: (request: TestAgent<request.Test>) => request.Test, expectedStatus = 200) {
-    return new Promise<void>((resolve, reject) => {
-      methodOperation(request(app))
-        .expect(expectedStatus)
-        .end((err: any, res: any) => {
-          let parsedError: any;
-          try {
-            parsedError = JSON.parse(res.error);
-          } catch (err) {
-            parsedError = res?.error;
-          }
-
-          if (err) {
-            verifyResponse(err, res);
-            reject({
-              error: err,
-              response: parsedError,
-            });
-            return;
-          }
-
-          verifyResponse(parsedError, res);
-          resolve();
-        });
-    });
-  }
 
   function getFakeModel(): TestModel {
     // Defining as Partial to help writing and allowing to leave out values that should be dropped or made optional in generation
@@ -1800,3 +2253,39 @@ describe('Express Server', () => {
     return model;
   }
 });
+
+async function withHttpServer<T>(run: (port: number) => Promise<T>): Promise<T> {
+  const server = app.listen(0);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once('listening', resolve);
+      server.once('error', reject);
+    });
+    const address = server.address();
+    if (!address || typeof address === 'string') {
+      throw new Error('HTTP test server has no TCP address');
+    }
+    return await run(address.port);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close(error => (error ? reject(error) : resolve())));
+  }
+}
+
+type RawResponse = { statusCode?: number; body: string; complete: boolean };
+
+function getRawResponse(path: string) {
+  return withHttpServer(
+    port =>
+      new Promise<RawResponse>((resolve, reject) => {
+        const request = httpGet({ port, path }, response => {
+          let body = '';
+          response.setEncoding('utf8');
+          response.on('data', (chunk: string) => (body += chunk));
+          response.on('error', () => undefined);
+          response.on('close', () => resolve({ statusCode: response.statusCode, body, complete: response.complete }));
+        });
+        request.setTimeout(1000, () => request.destroy(new Error('stream request timed out')));
+        request.on('error', reject);
+      }),
+  );
+}

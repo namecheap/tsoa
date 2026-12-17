@@ -1,6 +1,13 @@
-import validator from 'validator';
+import equals from 'validator/lib/equals';
+import isFloat from 'validator/lib/isFloat';
+import isInt from 'validator/lib/isInt';
+import isISO8601 from 'validator/lib/isISO8601';
+import matches from 'validator/lib/matches';
+import toFloat from 'validator/lib/toFloat';
+import toInt from 'validator/lib/toInt';
 import { assertNever } from '../utils/assertNever';
 import { AdditionalProps } from './additionalProps';
+import { RefRecursionGuard } from './refRecursionGuard';
 import { TsoaRoute, isDefaultForAdditionalPropertiesAllowed } from './tsoa-route';
 import { Tsoa } from '../metadataGeneration/tsoa';
 import ValidatorKey = Tsoa.ValidatorKey;
@@ -23,6 +30,7 @@ export class ValidationService {
   constructor(
     private readonly models: TsoaRoute.Models,
     private readonly config: AdditionalProps,
+    private readonly refRecursionGuard = new RefRecursionGuard(),
   ) {}
 
   public ValidateParam(property: TsoaRoute.PropertySchema, rawValue: any, name = '', fieldErrors: FieldErrors, isBodyParam: boolean, parent = '') {
@@ -58,7 +66,7 @@ export class ValidationService {
       case 'string':
         return this.validateString(name, value, fieldErrors, property.validators as StringValidator, parent);
       case 'boolean':
-        return this.validateBool(name, value, fieldErrors, isBodyParam, property.validators as BooleanValidator, parent);
+        return this.validateBool(name, value, fieldErrors, isBodyParam, property.validators, parent);
       case 'integer':
       case 'long':
         return this.validateInt(name, value, fieldErrors, isBodyParam, property.validators as IntegerValidator, parent);
@@ -66,7 +74,7 @@ export class ValidationService {
       case 'double':
         return this.validateFloat(name, value, fieldErrors, isBodyParam, property.validators as FloatValidator, parent);
       case 'enum':
-        return this.validateEnum(name, value, fieldErrors, property.enums, parent);
+        return this.validateEnum(name, value, fieldErrors, property.enums, parent, isBodyParam);
       case 'array':
         return this.validateArray(name, value, fieldErrors, isBodyParam, property.array, property.validators as ArrayValidator, parent);
       case 'date':
@@ -74,7 +82,7 @@ export class ValidationService {
       case 'datetime':
         return this.validateDateTime(name, value, fieldErrors, isBodyParam, property.validators as DateTimeValidator, parent);
       case 'buffer':
-        return this.validateBuffer(name, value);
+        return this.validateBuffer(name, value, fieldErrors, parent);
       case 'union':
         return this.validateUnion(name, value, fieldErrors, isBodyParam, property, parent);
       case 'intersection':
@@ -87,9 +95,24 @@ export class ValidationService {
         return this.validateNestedObjectLiteral(name, value, fieldErrors, isBodyParam, property.nestedProperties, property.additionalProperties, parent);
       default:
         if (property.ref) {
-          return this.validateModel({ name, value, modelDefinition: this.models[property.ref], fieldErrors, isBodyParam, parent });
+          return this.validateRef(name, value, fieldErrors, isBodyParam, property.ref, parent);
         }
         return value;
+    }
+  }
+
+  private validateRef(name: string, value: any, fieldErrors: FieldErrors, isBodyParam: boolean, ref: string, parent: string) {
+    if (!this.refRecursionGuard.enter(value, ref)) {
+      fieldErrors[parent + name] = {
+        message: `circular reference to '${ref}' cannot be validated`,
+      };
+      return;
+    }
+
+    try {
+      return this.validateModel({ name, value, modelDefinition: this.models[ref], fieldErrors, isBodyParam, parent });
+    } finally {
+      this.refRecursionGuard.leave(value, ref);
     }
   }
 
@@ -171,7 +194,7 @@ export class ValidationService {
   }
 
   public validateInt(name: string, value: any, fieldErrors: FieldErrors, isBodyParam: boolean, validators?: IntegerValidator, parent = '') {
-    if (!this.hasCorrectJsType(value, 'number', isBodyParam) || !validator.isInt(String(value))) {
+    if (!this.hasCorrectJsType(value, 'number', isBodyParam) || !isInt(String(value))) {
       let message = `invalid integer number`;
       if (validators) {
         if (validators.isInt && validators.isInt.errorMsg) {
@@ -188,7 +211,7 @@ export class ValidationService {
       return;
     }
 
-    const numberValue = validator.toInt(String(value), 10);
+    const numberValue = toInt(String(value), 10);
     if (!validators) {
       return numberValue;
     }
@@ -214,7 +237,7 @@ export class ValidationService {
   }
 
   public validateFloat(name: string, value: any, fieldErrors: FieldErrors, isBodyParam: boolean, validators?: FloatValidator, parent = '') {
-    if (!this.hasCorrectJsType(value, 'number', isBodyParam) || !validator.isFloat(String(value))) {
+    if (!this.hasCorrectJsType(value, 'number', isBodyParam) || !isFloat(String(value))) {
       let message = 'invalid float number';
       if (validators) {
         if (validators.isFloat && validators.isFloat.errorMsg) {
@@ -231,7 +254,7 @@ export class ValidationService {
       return;
     }
 
-    const numberValue = validator.toFloat(String(value));
+    const numberValue = toFloat(String(value));
     if (!validators) {
       return numberValue;
     }
@@ -256,7 +279,7 @@ export class ValidationService {
     return numberValue;
   }
 
-  public validateEnum(name: string, value: unknown, fieldErrors: FieldErrors, members?: Array<string | number | boolean | null>, parent = ''): unknown {
+  public validateEnum(name: string, value: unknown, fieldErrors: FieldErrors, members?: Array<string | number | boolean | null>, parent = '', isBodyParam = false): unknown {
     if (!members || members.length === 0) {
       fieldErrors[parent + name] = {
         message: 'no member',
@@ -265,7 +288,7 @@ export class ValidationService {
       return;
     }
 
-    const enumMatchIndex = members.map(member => String(member)).findIndex(member => validator.equals(member, String(value)));
+    const enumMatchIndex = this.findEnumMember(value, members, isBodyParam);
 
     if (enumMatchIndex === -1) {
       const membersInQuotes = members.map(member => (typeof member === 'string' ? `'${member}'` : String(member)));
@@ -279,8 +302,18 @@ export class ValidationService {
     return members[enumMatchIndex];
   }
 
+  private findEnumMember(value: unknown, members: Array<string | number | boolean | null>, isBodyParam: boolean): number {
+    if (value !== null && typeof value === 'object') {
+      return -1;
+    }
+    if (isBodyParam && !this.config.bodyCoercion) {
+      return members.findIndex(member => member === value);
+    }
+    return members.map(member => String(member)).findIndex(member => equals(member, String(value)));
+  }
+
   public validateDate(name: string, value: any, fieldErrors: FieldErrors, isBodyParam: boolean, validators?: DateValidator, parent = '') {
-    if (!this.hasCorrectJsType(value, 'string', isBodyParam) || !validator.isISO8601(String(value), { strict: true })) {
+    if (!this.hasCorrectJsType(value, 'string', isBodyParam) || !isISO8601(String(value), { strict: true })) {
       const message = validators && validators.isDate && validators.isDate.errorMsg ? validators.isDate.errorMsg : `invalid ISO 8601 date format, i.e. YYYY-MM-DD`;
       fieldErrors[parent + name] = {
         message,
@@ -317,7 +350,7 @@ export class ValidationService {
   }
 
   public validateDateTime(name: string, value: any, fieldErrors: FieldErrors, isBodyParam: boolean, validators?: DateTimeValidator, parent = '') {
-    if (!this.hasCorrectJsType(value, 'string', isBodyParam) || !validator.isISO8601(String(value), { strict: true })) {
+    if (!this.hasCorrectJsType(value, 'string', isBodyParam) || !isISO8601(String(value), { strict: true })) {
       const message = validators && validators.isDateTime && validators.isDateTime.errorMsg ? validators.isDateTime.errorMsg : `invalid ISO 8601 datetime format, i.e. YYYY-MM-DDTHH:mm:ss`;
       fieldErrors[parent + name] = {
         message,
@@ -386,7 +419,7 @@ export class ValidationService {
       }
     }
     if (validators.pattern && validators.pattern.value) {
-      if (!validator.matches(String(stringValue), validators.pattern.value)) {
+      if (!matches(String(stringValue), validators.pattern.value)) {
         fieldErrors[parent + name] = {
           message: validators.pattern.errorMsg || `Not match in '${validators.pattern.value}'`,
           value,
@@ -445,59 +478,90 @@ export class ValidationService {
       return;
     }
 
+    if (validators && !this.hasValidItemCount(name, value, fieldErrors, validators, parent)) {
+      return;
+    }
+
     let arrayValue = [] as any[];
     const previousErrors = Object.keys(fieldErrors).length;
     if (Array.isArray(value)) {
       arrayValue = value.map((elementValue, index) => {
-        return this.ValidateParam(schema, elementValue, `$${index}`, fieldErrors, isBodyParam, name + '.');
+        return this.ValidateParam(schema, elementValue, `$${index}`, fieldErrors, isBodyParam, parent + name + '.');
       });
     } else {
-      arrayValue = [this.ValidateParam(schema, value, '$0', fieldErrors, isBodyParam, name + '.')];
+      arrayValue = [this.ValidateParam(schema, value, '$0', fieldErrors, isBodyParam, parent + name + '.')];
     }
 
     if (Object.keys(fieldErrors).length > previousErrors) {
       return;
     }
 
-    if (!validators) {
-      return arrayValue;
-    }
-    if (validators.minItems && validators.minItems.value) {
-      if (validators.minItems.value > arrayValue.length) {
-        fieldErrors[parent + name] = {
-          message: validators.minItems.errorMsg || `minItems ${validators.minItems.value}`,
-          value,
-        };
-        return;
-      }
-    }
-    if (validators.maxItems && validators.maxItems.value) {
-      if (validators.maxItems.value < arrayValue.length) {
-        fieldErrors[parent + name] = {
-          message: validators.maxItems.errorMsg || `maxItems ${validators.maxItems.value}`,
-          value,
-        };
-        return;
-      }
-    }
-    if (validators.uniqueItems) {
-      const unique = arrayValue.some((elem, index, arr) => {
-        const indexOf = arr.indexOf(elem);
-        return indexOf > -1 && indexOf !== index;
-      });
-      if (unique) {
-        fieldErrors[parent + name] = {
-          message: validators.uniqueItems.errorMsg || `required unique array`,
-          value,
-        };
-        return;
-      }
+    if (validators?.uniqueItems && this.hasDuplicateItems(arrayValue)) {
+      fieldErrors[parent + name] = {
+        message: validators.uniqueItems.errorMsg || `required unique array`,
+        value,
+      };
+      return;
     }
     return arrayValue;
   }
 
-  public validateBuffer(_name: string, value: string) {
-    return Buffer.from(value);
+  private hasValidItemCount(name: string, value: unknown, fieldErrors: FieldErrors, validators: ArrayValidator, parent: string): boolean {
+    const itemCount = Array.isArray(value) ? value.length : 1;
+    if (validators.minItems && validators.minItems.value !== undefined && validators.minItems.value > itemCount) {
+      fieldErrors[parent + name] = {
+        message: validators.minItems.errorMsg || `minItems ${validators.minItems.value}`,
+        value,
+      };
+      return false;
+    }
+    if (validators.maxItems && validators.maxItems.value !== undefined && validators.maxItems.value < itemCount) {
+      fieldErrors[parent + name] = {
+        message: validators.maxItems.errorMsg || `maxItems ${validators.maxItems.value}`,
+        value,
+      };
+      return false;
+    }
+    return true;
+  }
+
+  private hasDuplicateItems(items: unknown[]): boolean {
+    // Same identity semantics as the former indexOf scan: SameValueZero for primitives, reference identity for objects.
+    // NaN is skipped because indexOf never matched it.
+    const seen = new Set<unknown>();
+    for (const item of items) {
+      if (Number.isNaN(item)) {
+        continue;
+      }
+      if (seen.has(item)) {
+        return true;
+      }
+      seen.add(item);
+    }
+    return false;
+  }
+
+  public validateBuffer(name: string, value: unknown, fieldErrors: FieldErrors, parent = '') {
+    if (typeof value === 'string' || Buffer.isBuffer(value)) {
+      return Buffer.from(value);
+    }
+    const bytes = ValidationService.isBufferJson(value) ? value.data : value;
+    if (ValidationService.isByteArray(bytes)) {
+      return Buffer.from(bytes);
+    }
+    fieldErrors[parent + name] = {
+      message: 'invalid buffer value',
+      value,
+    };
+    return;
+  }
+
+  private static isBufferJson(value: unknown): value is { type: 'Buffer'; data: unknown } {
+    return typeof value === 'object' && value !== null && (value as { type?: unknown }).type === 'Buffer' && 'data' in value;
+  }
+
+  private static isByteArray(value: unknown): value is number[] {
+    return Array.isArray(value) && value.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255);
   }
 
   public validateUnion(name: string, value: any, fieldErrors: FieldErrors, isBodyParam: boolean, property: TsoaRoute.PropertySchema, parent = ''): any {
@@ -509,6 +573,44 @@ export class ValidationService {
       );
     }
 
+    if (value === null && this.hasExplicitNull(property)) {
+      return null;
+    }
+
+    if (property.discriminator && typeof value === 'object' && value !== null && !Array.isArray(value)) {
+      const { propertyName, mapping } = property.discriminator;
+      const tag = Object.prototype.hasOwnProperty.call(value, propertyName) ? value[propertyName] : undefined;
+
+      if (tag === undefined) {
+        fieldErrors[parent + name + '.' + propertyName] = { message: `'${propertyName}' is required`, value: tag };
+        return;
+      }
+
+      const normalizedTag = this.validateEnum(
+        propertyName,
+        tag,
+        fieldErrors,
+        mapping.map(([mappedTag]) => mappedTag),
+        parent + name + '.',
+        isBodyParam,
+      );
+      const mapped = mapping.find(([mappedTag]) => mappedTag === normalizedTag);
+      if (mapped) {
+        const subSchema = property.subSchemas.find(candidate => candidate.ref === mapped[1]);
+        if (!subSchema) {
+          throw new Error(
+            'internal tsoa error: ' +
+              `the discriminator maps the tag '${String(tag)}' to the model '${mapped[1]}', however that model is not one of the sub schemas of the union. ` +
+              'Please file an issue with tsoa at https://github.com/lukeautry/tsoa/issues',
+          );
+        }
+        // Only the member the tag selects is validated, so its errors are reported as they are
+        return this.ValidateParam({ ...subSchema, validators: { ...property.validators, ...subSchema.validators } }, this.cloneForBranch(value), name, fieldErrors, isBodyParam, parent);
+      }
+
+      return;
+    }
+
     const subFieldErrors: FieldErrors[] = [];
 
     for (const subSchema of property.subSchemas) {
@@ -516,7 +618,7 @@ export class ValidationService {
 
       // Clean value if it's not undefined or use undefined directly if it's undefined.
       // Value can be undefined if undefined is allowed datatype of the union
-      const validateableValue = value ? JSON.parse(JSON.stringify(value)) : value;
+      const validateableValue = value !== undefined ? this.cloneForBranch(value) : value;
       const cleanValue = this.ValidateParam({ ...subSchema, validators: { ...property.validators, ...subSchema.validators } }, validateableValue, name, subFieldError, isBodyParam, parent);
       subFieldErrors.push(subFieldError);
 
@@ -525,11 +627,30 @@ export class ValidationService {
       }
     }
 
-    fieldErrors[parent + name] = {
-      message: `Could not match the union against any of the items. Issues: ${JSON.stringify(subFieldErrors)}`,
-      value,
-    };
+    this.addSummarizedError(fieldErrors, parent + name, 'Could not match the union against any of the items. Issues: ', subFieldErrors, value);
     return;
+  }
+
+  private hasExplicitNull(property: TsoaRoute.PropertySchema): boolean {
+    const reachable = new Set([property]);
+
+    for (const schema of reachable) {
+      if (schema.dataType === 'enum' && schema.enums?.includes(null)) {
+        return true;
+      }
+      if (schema.dataType === 'union') {
+        for (const subSchema of schema.subSchemas ?? []) {
+          reachable.add(subSchema);
+        }
+      } else if (schema.ref) {
+        const model = this.models[schema.ref];
+        if (model?.dataType === 'refAlias') {
+          reachable.add(model.type);
+        }
+      }
+    }
+
+    return false;
   }
 
   public validateIntersection(name: string, value: any, fieldErrors: FieldErrors, isBodyParam: boolean, subSchemas: TsoaRoute.PropertySchema[] | undefined, parent = ''): any {
@@ -546,10 +667,9 @@ export class ValidationService {
 
     subSchemas.forEach(subSchema => {
       const subFieldError: FieldErrors = {};
-      const cleanValue = new ValidationService(this.models, {
+      const cleanValue = this.createChildValidationService({
         noImplicitAdditionalProperties: 'silently-remove-extras',
-        bodyCoercion: this.config.bodyCoercion,
-      }).ValidateParam(subSchema, JSON.parse(JSON.stringify(value)), name, subFieldError, isBodyParam, parent);
+      }).ValidateParam(subSchema, this.cloneForBranch(value), name, subFieldError, isBodyParam, parent);
       cleanValues = {
         ...cleanValues,
         ...cleanValue,
@@ -560,10 +680,7 @@ export class ValidationService {
     const filtered = subFieldErrors.filter(subFieldError => Object.keys(subFieldError).length !== 0);
 
     if (filtered.length > 0) {
-      fieldErrors[parent + name] = {
-        message: `Could not match the intersection against every type. Issues: ${JSON.stringify(filtered)}`,
-        value,
-      };
+      this.addSummarizedError(fieldErrors, parent + name, 'Could not match the intersection against every type. Issues: ', filtered, value);
       return;
     }
 
@@ -571,12 +688,11 @@ export class ValidationService {
 
     const getRequiredPropError = (schema: TsoaRoute.ModelSchema) => {
       const requiredPropError = {};
-      new ValidationService(this.models, {
+      this.createChildValidationService({
         noImplicitAdditionalProperties: 'ignore',
-        bodyCoercion: this.config.bodyCoercion,
       }).validateModel({
         name,
-        value: JSON.parse(JSON.stringify(value)),
+        value: this.cloneForBranch(value),
         modelDefinition: schema,
         fieldErrors: requiredPropError,
         isBodyParam,
@@ -714,7 +830,7 @@ export class ValidationService {
 
     if (modelDefinition) {
       if (modelDefinition.dataType === 'refEnum') {
-        return this.validateEnum(name, value, fieldErrors, modelDefinition.enums, parent);
+        return this.validateEnum(name, value, fieldErrors, modelDefinition.enums, parent, isBodyParam);
       }
 
       if (modelDefinition.dataType === 'refAlias') {
@@ -792,6 +908,174 @@ export class ValidationService {
     }
 
     return value;
+  }
+
+  /**
+   * Creates a new ValidationService instance with specific configuration
+   * @param overrides Configuration overrides
+   * @returns New ValidationService instance
+   */
+  private createChildValidationService(overrides: Partial<AdditionalProps> = {}): ValidationService {
+    return new ValidationService(
+      this.models,
+      {
+        ...this.config,
+        ...overrides,
+      },
+      this.refRecursionGuard,
+    );
+  }
+
+  private cloneForBranch<T>(value: T): T {
+    const clone = this.deepClone(value);
+    this.refRecursionGuard.registerBranchClone(clone, value);
+    return clone;
+  }
+
+  /**
+   * Deep clones an object without using JSON.stringify/parse to avoid:
+   * 1. Loss of undefined values
+   * 2. Loss of functions
+   * 3. Conversion of dates to strings
+   * 4. Exponential escaping issues with nested objects
+   */
+  private deepClone<T>(obj: T): T {
+    // Fast path for primitives
+    if (obj === null || obj === undefined) {
+      return obj;
+    }
+
+    const type = typeof obj;
+    if (type !== 'object') {
+      return obj;
+    }
+
+    // Handle built-in object types
+    if (obj instanceof Date) {
+      return new Date(obj.getTime()) as any;
+    }
+
+    if (obj instanceof RegExp) {
+      return new RegExp(obj.source, obj.flags) as any;
+    }
+
+    if (obj instanceof Array) {
+      const cloneArr: any[] = new Array(obj.length);
+      for (let i = 0; i < obj.length; i++) {
+        cloneArr[i] = this.deepClone(obj[i]);
+      }
+      return cloneArr as any;
+    }
+
+    if (Buffer && obj instanceof Buffer) {
+      return Buffer.from(obj) as any;
+    }
+
+    // Handle plain objects. defineProperty keeps an own "__proto__" key a plain property;
+    // assigning it would replace the clone's prototype instead.
+    const cloneObj: any = {};
+    for (const key of Object.keys(obj)) {
+      const value = this.deepClone((obj as any)[key]);
+      if (key === '__proto__') {
+        Object.defineProperty(cloneObj, key, { value, enumerable: true, writable: true, configurable: true });
+      } else {
+        cloneObj[key] = value;
+      }
+    }
+    return cloneObj;
+  }
+
+  /**
+   * Adds a summarized error to the fieldErrors object
+   * @param fieldErrors The errors object to add to
+   * @param errorKey The key for the error
+   * @param prefix The error message prefix
+   * @param subErrors Array of sub-errors to summarize
+   * @param value The value that failed validation
+   */
+  private addSummarizedError(fieldErrors: FieldErrors, errorKey: string, prefix: string, subErrors: FieldErrors[], value: any): void {
+    const maxErrorLength = this.config.maxValidationErrorSize ? this.config.maxValidationErrorSize - prefix.length : undefined;
+
+    fieldErrors[errorKey] = {
+      message: `${prefix}${this.summarizeValidationErrors(subErrors, maxErrorLength)}`,
+      value: this.truncateErrorValue(value),
+    };
+  }
+
+  /**
+   * Replaces a value whose string or JSON form exceeds the error size limit with a truncated string
+   * @param value The value that failed validation
+   * @returns The value itself, or a truncated string if it is too large
+   */
+  private truncateErrorValue(value: unknown): unknown {
+    const maxLength = this.config.maxValidationErrorSize || 1000;
+    let serialized: string | undefined;
+    try {
+      serialized = typeof value === 'string' ? value : JSON.stringify(value);
+    } catch {
+      return value;
+    }
+    if (serialized === undefined || serialized.length <= maxLength) {
+      return value;
+    }
+    return `${serialized.substring(0, maxLength)}...`;
+  }
+
+  /**
+   * Summarizes validation errors to prevent extremely large error messages
+   * @param errors Array of field errors from union/intersection validation
+   * @param maxLength Maximum length of the summarized message
+   * @returns Summarized error message
+   */
+  private summarizeValidationErrors(errors: FieldErrors[], maxLength?: number): string {
+    const effectiveMaxLength = maxLength || this.config.maxValidationErrorSize || 1000;
+
+    // If there are no errors, return empty
+    if (errors.length === 0) {
+      return '[]';
+    }
+
+    // Start with a count of total errors
+    const errorCount = errors.length;
+    const summary: string[] = [];
+
+    // Try to include first few errors
+    let currentLength = 0;
+    let includedErrors = 0;
+
+    // Calculate the size of the suffix if we need to truncate
+    const truncatedSuffix = `,...and ${errorCount} more errors]`;
+    const reservedSpace = truncatedSuffix.length + 10; // +10 for safety margin
+
+    for (const error of errors) {
+      const errorStr = JSON.stringify(error);
+      const projectedLength = currentLength + errorStr.length + (summary.length > 0 ? 1 : 0) + 2; // +1 for comma if not first, +2 for brackets
+
+      if (projectedLength + reservedSpace < effectiveMaxLength && includedErrors < 3) {
+        summary.push(errorStr);
+        currentLength = projectedLength;
+        includedErrors++;
+      } else {
+        break;
+      }
+    }
+
+    // Build final message
+    if (includedErrors < errorCount) {
+      const result = `[${summary.join(',')},...and ${errorCount - includedErrors} more errors]`;
+      // Make sure we don't exceed the limit
+      if (result.length > effectiveMaxLength) {
+        // If still too long, remove the last error and try again
+        if (summary.length > 0) {
+          summary.pop();
+          includedErrors--;
+          return `[${summary.join(',')},...and ${errorCount - includedErrors} more errors]`;
+        }
+      }
+      return result;
+    } else {
+      return `[${summary.join(',')}]`;
+    }
   }
 }
 

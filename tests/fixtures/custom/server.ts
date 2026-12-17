@@ -13,8 +13,6 @@ import '../controllers/methodController';
 import '../controllers/parameterController';
 import '../controllers/securityController';
 
-import '../controllers/typeInferenceController';
-
 import { RegisterRoutes } from './customRoutes';
 
 export const app: express.Express = express();

@@ -21,7 +21,7 @@ export namespace Tsoa {
     extensions: Extension[];
     deprecated?: boolean;
     description?: string;
-    method: 'get' | 'post' | 'put' | 'delete' | 'options' | 'head' | 'patch';
+    method: 'get' | 'post' | 'put' | 'delete' | 'options' | 'head' | 'patch' | 'query';
     name: string;
     parameters: Parameter[];
     path: string;
@@ -49,6 +49,8 @@ export namespace Tsoa {
     validators: Validators;
     deprecated: boolean;
     exampleLabels?: Array<string | undefined>;
+    title?: string;
+    $ref?: Swagger.BaseSchema;
   }
 
   export interface ResParameter extends Response, Parameter {
@@ -98,6 +100,7 @@ export namespace Tsoa {
     validators: Validators;
     deprecated: boolean;
     extensions?: Extension[];
+    title?: string;
   }
 
   export type TypeStringLiteral =
@@ -124,11 +127,12 @@ export namespace Tsoa {
     | 'nestedObjectLiteral'
     | 'union'
     | 'intersection'
-    | 'undefined';
+    | 'undefined'
+    | 'tuple';
 
   export type RefTypeLiteral = 'refObject' | 'refEnum' | 'refAlias';
 
-  export type PrimitiveTypeLiteral = Exclude<TypeStringLiteral, RefTypeLiteral | 'enum' | 'array' | 'void' | 'undefined' | 'nestedObjectLiteral' | 'union' | 'intersection'>;
+  export type PrimitiveTypeLiteral = Exclude<TypeStringLiteral, RefTypeLiteral | 'enum' | 'array' | 'void' | 'undefined' | 'nestedObjectLiteral' | 'union' | 'intersection' | 'tuple'>;
 
   export interface TypeBase {
     dataType: TypeStringLiteral;
@@ -156,7 +160,8 @@ export namespace Tsoa {
     | RefAliasType
     | NestedObjectLiteralType
     | UnionType
-    | IntersectionType;
+    | IntersectionType
+    | TupleType;
 
   export interface StringType extends TypeBase {
     dataType: 'string';
@@ -269,6 +274,7 @@ export namespace Tsoa {
     refName: string;
     example?: unknown;
     deprecated: boolean;
+    title?: string;
   }
 
   export interface UnionType extends TypeBase {
@@ -279,6 +285,12 @@ export namespace Tsoa {
   export interface IntersectionType extends TypeBase {
     dataType: 'intersection';
     types: Type[];
+  }
+
+  export interface TupleType extends TypeBase {
+    dataType: 'tuple';
+    types: Type[];
+    restType?: Type;
   }
 
   export interface ReferenceTypeMap {

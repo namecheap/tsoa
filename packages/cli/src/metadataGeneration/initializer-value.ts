@@ -4,16 +4,7 @@ import { Tsoa } from '@namecheap/tsoa-runtime';
 const hasInitializer = (node: ts.Node): node is ts.HasInitializer => Object.prototype.hasOwnProperty.call(node, 'initializer');
 const extractInitializer = (decl?: ts.Declaration) => (decl && hasInitializer(decl) && (decl.initializer as ts.Expression)) || undefined;
 const extractImportSpecifier = (symbol?: ts.Symbol) => (symbol?.declarations && symbol.declarations.length > 0 && ts.isImportSpecifier(symbol.declarations[0]) && symbol.declarations[0]) || undefined;
-const getImportSpecifierValue = (importSpecifier: ts.ImportSpecifier, typeChecker: ts.TypeChecker) => {
-  const importSymbol = typeChecker.getSymbolAtLocation(importSpecifier.name);
-  if (!importSymbol) {
-    return;
-  }
-  const aliasedSymbol = typeChecker.getAliasedSymbol(importSymbol);
-  const declarations = aliasedSymbol.getDeclarations();
-  const declaration = declarations && declarations.length > 0 ? declarations[0] : undefined;
-  return getInitializerValue(extractInitializer(declaration), typeChecker);
-};
+const isIterable = (obj: any): obj is Iterable<any> => obj != null && typeof obj[Symbol.iterator] === 'function';
 
 export type InitializerValue = string | number | boolean | undefined | null | InitializerValue[];
 export type DefinedInitializerValue = string | number | boolean | null | DefinedInitializerValue[];
@@ -35,8 +26,8 @@ export function getInitializerValue(initializer?: ts.Expression | ts.ImportSpeci
       return getInitializerValue((initializer as ts.AsExpression).expression, typeChecker, type);
     case ts.SyntaxKind.BinaryExpression: {
       const be = initializer as ts.BinaryExpression;
-      const leftVal = getInitializerValue(be.left as any, typeChecker, type);
-      const rightVal = getInitializerValue(be.right as any, typeChecker, type);
+      const leftVal = getInitializerValue(be.left, typeChecker, type);
+      const rightVal = getInitializerValue(be.right, typeChecker, type);
       if (typeof leftVal === 'number' && typeof rightVal === 'number') {
         switch (be.operatorToken.kind) {
           case ts.SyntaxKind.AsteriskToken:
@@ -51,7 +42,19 @@ export function getInitializerValue(initializer?: ts.Expression | ts.ImportSpeci
     }
     case ts.SyntaxKind.ArrayLiteralExpression: {
       const arrayLiteral = initializer as ts.ArrayLiteralExpression;
-      return arrayLiteral.elements.map(element => getInitializerValue(element, typeChecker));
+      return arrayLiteral.elements.reduce((acc, element) => {
+        if (ts.isSpreadElement(element)) {
+          const spreadValue = getInitializerValue(element.expression, typeChecker);
+          if (spreadValue && isIterable(spreadValue)) {
+            return acc.concat(...spreadValue);
+          } else {
+            throw new Error(`${typeof spreadValue} is not iterable`);
+          }
+        } else {
+          acc.push(getInitializerValue(element, typeChecker));
+        }
+        return acc;
+      }, [] as InitializerValue[]);
     }
     case ts.SyntaxKind.StringLiteral:
     case ts.SyntaxKind.NoSubstitutionTemplateLiteral:
@@ -101,29 +104,33 @@ export function getInitializerValue(initializer?: ts.Expression | ts.ImportSpeci
       const objectLiteral = initializer as ts.ObjectLiteralExpression;
       const nestedObject: any = {};
       objectLiteral.properties.forEach((p: any) => {
-        nestedObject[p.name.text] = getInitializerValue(p.initializer, typeChecker);
+        if (ts.isSpreadAssignment(p)) {
+          const spreadValue = getInitializerValue(p.expression, typeChecker);
+          if (spreadValue) {
+            if (typeof spreadValue === 'object') {
+              Object.assign(nestedObject, spreadValue);
+            } else {
+              throw new Error(`Spread types may only be created from object types.`);
+            }
+          }
+        } else {
+          nestedObject[p.name.text] = getInitializerValue(p.initializer, typeChecker);
+        }
       });
       return nestedObject;
     }
     case ts.SyntaxKind.ImportSpecifier: {
-      return getImportSpecifierValue(initializer as ts.ImportSpecifier, typeChecker);
+      const importSpecifier = initializer as ts.ImportSpecifier;
+      const importSymbol = typeChecker.getSymbolAtLocation(importSpecifier.name);
+      if (!importSymbol) return;
+      const aliasedSymbol = typeChecker.getAliasedSymbol(importSymbol);
+      const declarations = aliasedSymbol.getDeclarations();
+      const declaration = declarations && declarations.length > 0 ? declarations[0] : undefined;
+      return getInitializerValue(extractInitializer(declaration), typeChecker);
     }
     default: {
-      // Attempt to resolve the value for any non-special expression by looking up its symbol.
       const symbol = typeChecker.getSymbolAtLocation(initializer);
-      const directInit = extractInitializer(symbol?.valueDeclaration);
-      if (directInit) {
-        return getInitializerValue(directInit, typeChecker);
-      }
-
-      // If it's a named import (e.g., import { cfg } from './x'; @Dec(cfg)),
-      // follow the alias to the exported declaration and evaluate its initializer.
-      const importSpecifier = extractImportSpecifier(symbol);
-      if (importSpecifier) {
-        return getImportSpecifierValue(importSpecifier, typeChecker);
-      }
-
-      return;
+      return getInitializerValue(extractInitializer(symbol?.valueDeclaration) || extractImportSpecifier(symbol), typeChecker);
     }
   }
 }

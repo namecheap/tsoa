@@ -1,5 +1,4 @@
 import { Swagger } from './swagger/swagger';
-import { Options as MulterOpts } from 'multer';
 
 export interface Config {
   /**
@@ -33,27 +32,12 @@ export interface Config {
   noImplicitAdditionalProperties?: 'throw-on-extras' | 'silently-remove-extras' | 'ignore';
 
   /**
-   * Typescript CompilerOptions to be used during generation
-   *
-   * @type {Record<string, unknown>}
-   * @memberof RoutesConfig
+   * Native TypeScript compiler options that override the nearest tsconfig.json
+   * found from the CLI working directory.
+   * Use numeric enums and library filenames, such as ModuleKind.CommonJS and
+   * lib.es2022.d.ts. Put JSON-style values in tsconfig.json.
    */
   compilerOptions?: Record<string, unknown>;
-
-  /**
-   * Multer's options to generate multer's middleware.
-   * It doesn't support storage option
-   *
-   * @example {
-   *   "dest": "/tmp"
-   * } Allow multer to write to file instead of using Memory's buffer
-   * @deprecated
-   *  since v6.4.0 instroduces RegisterRoutes can pass multerOptions,
-   *  we will quickly remove this options soon at future version.
-   *  (https://github.com/lukeautry/tsoa/issues/1587#issuecomment-2391291433)
-   *  (https://github.com/lukeautry/tsoa/pull/1638)
-   */
-  multerOpts?: MulterOpts;
 
   /*
    * OpenAPI number type to be used for TypeScript's 'number', when there isn't a type annotation
@@ -81,7 +65,7 @@ export interface SpecConfig {
   /**
    * API servers, expressTemplate.g. [production.api.com, staging.api.com]
    *
-   * Only available with the specVersion 3
+   * Only available with specVersion 3 and 3.1
    */
   servers?: string[];
 
@@ -99,10 +83,12 @@ export interface SpecConfig {
   version?: string;
 
   /**
-   * Major OpenAPI version to generate; defaults to version 2 when not specified
+   * Major OpenAPI version to generate.
+   * Defaults to 3.1.
    * Possible values:
    *  - 2: generates OpenAPI version 2.
    *  - 3: generates OpenAPI version 3.
+   *  - 3.1: generates OpenAPI version 3.1.
    */
   specVersion?: Swagger.SupportedSpecMajorVersion;
 
@@ -155,6 +141,15 @@ export interface SpecConfig {
    * Base API path; e.g. the 'v1' in https://myapi.com/v1
    */
   basePath?: string;
+
+  /**
+   * Base API prefix slash toggle
+   * e.g. the 'v1' with toggle true will be https://myapi.comv1
+   * Otherwise, http://myapi.com/v1
+   *
+   * Only available with specVersion 3 and 3.1
+   */
+  disableBasePathPrefixSlash?: boolean;
 
   /**
    * Extend generated swagger spec with this object
@@ -246,7 +241,7 @@ export interface RoutesConfig {
   /**
    * Middleware provider.
    */
-  middleware?: 'express' | 'hapi' | 'koa';
+  middleware?: 'express' | 'hapi' | 'koa' | 'fastify';
 
   /**
    * Override the Middleware template
@@ -259,7 +254,7 @@ export interface RoutesConfig {
   iocModule?: string;
 
   /**
-   * Authentication Module for express, hapi and koa
+   * Authentication Module for express, hapi, koa and fastify
    */
   authenticationModule?: string;
 

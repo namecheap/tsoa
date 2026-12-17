@@ -1,0 +1,12 @@
+{
+  "mode": "pre",
+  "tag": "rc",
+  "initialVersions": {
+    "@namecheap/tsoa-cli": "7.0.0-rc.0",
+    "@namecheap/tsoa-runtime": "7.0.0-rc.0",
+    "@namecheap/tsoa": "7.0.0-rc.0",
+    "tsoa-tests": "7.0.0-rc.0",
+    "tsoa-tests-esm": "7.0.0-rc.0"
+  },
+  "changesets": []
+}

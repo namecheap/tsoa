@@ -1,15 +1,31 @@
 import { ExtendedSpecConfig } from '../cli';
 import { Tsoa, assertNever, Swagger } from '@namecheap/tsoa-runtime';
 import * as handlebars from 'handlebars';
+import { hasUndefined } from '../utils/propertyRequirement';
 
 export abstract class SpecGenerator {
-  constructor(protected readonly metadata: Tsoa.Metadata, protected readonly config: ExtendedSpecConfig) {}
+  constructor(
+    protected readonly metadata: Tsoa.Metadata,
+    protected readonly config: ExtendedSpecConfig,
+  ) {}
+
+  /**
+   * OpenAPI before 3.2 has no `query` field on a path item, so a QUERY operation goes in the
+   * registered `x-oai-additionalOperations` extension: https://spec.openapis.org/registry/extension/x-oai-additionalOperations
+   */
+  protected operationSlot(pathObject: Record<string, any>, method: Tsoa.Method['method']): [Record<string, any>, string] {
+    if (method === 'query') {
+      pathObject['x-oai-additionalOperations'] = pathObject['x-oai-additionalOperations'] || {};
+      return [pathObject['x-oai-additionalOperations'], 'QUERY'];
+    }
+    return [pathObject, method];
+  }
 
   protected buildAdditionalProperties(type: Tsoa.Type) {
     return this.getSwaggerType(type);
   }
 
-  protected buildOperationIdTemplate(inlineTemplate: string): handlebars.TemplateDelegate<any> {
+  protected buildOperationIdTemplate(inlineTemplate: string) {
     handlebars.registerHelper('titleCase', (value: string) => (value ? value.charAt(0).toUpperCase() + value.slice(1) : value));
     handlebars.registerHelper('replace', (subject: string, searchValue: string, withValue = '') => (subject ? subject.replace(searchValue, withValue) : subject));
     return handlebars.compile(inlineTemplate, { noEscape: true });
@@ -59,7 +75,7 @@ export abstract class SpecGenerator {
     }
   }
 
-  protected getSwaggerType(type: Tsoa.Type, title?: string): Swagger.Schema | Swagger.BaseSchema {
+  protected getSwaggerType(type: Tsoa.Type, title?: string): Swagger.BaseSchema {
     if (type.dataType === 'void' || type.dataType === 'undefined') {
       return this.getSwaggerTypeForVoid(type.dataType);
     } else if (type.dataType === 'refEnum' || type.dataType === 'refObject' || type.dataType === 'refAlias') {
@@ -91,23 +107,27 @@ export abstract class SpecGenerator {
       return this.getSwaggerTypeForIntersectionType(type, title);
     } else if (type.dataType === 'nestedObjectLiteral') {
       return this.getSwaggerTypeForObjectLiteral(type, title);
+    } else if (type.dataType === 'tuple') {
+      throw new Error('Tuple types are only supported in OpenAPI 3.1+');
     } else {
       return assertNever(type);
     }
   }
 
-  protected abstract getSwaggerTypeForUnionType(type: Tsoa.UnionType, title?: string): Swagger.Schema | Swagger.BaseSchema;
+  protected abstract getSwaggerTypeForUnionType(type: Tsoa.UnionType, title?: string): Swagger.BaseSchema;
 
-  protected abstract getSwaggerTypeForIntersectionType(type: Tsoa.IntersectionType, title?: string): Swagger.Schema | Swagger.BaseSchema;
+  protected abstract getSwaggerTypeForIntersectionType(type: Tsoa.IntersectionType, title?: string): Swagger.BaseSchema;
 
-  protected abstract buildProperties(properties: Tsoa.Property[]): { [propertyName: string]: Swagger.Schema | Swagger.Schema3 };
+  protected abstract buildProperties(
+    properties: Tsoa.Property[],
+  ): { [propertyName: string]: Swagger.Schema2 } | { [propertyName: string]: Swagger.Schema3 } | { [propertyName: string]: Swagger.Schema31 };
 
-  public getSwaggerTypeForObjectLiteral(objectLiteral: Tsoa.NestedObjectLiteralType, title?: string): Swagger.Schema {
+  public getSwaggerTypeForObjectLiteral(objectLiteral: Tsoa.NestedObjectLiteralType, title?: string): Swagger.BaseSchema {
     const properties = this.buildProperties(objectLiteral.properties);
 
     const additionalProperties = objectLiteral.additionalProperties && this.getSwaggerType(objectLiteral.additionalProperties);
 
-    const required = objectLiteral.properties.filter(prop => this.isRequiredWithoutDefault(prop) && !this.hasUndefined(prop)).map(prop => prop.name);
+    const required = objectLiteral.properties.filter(prop => this.isRequiredInSchema(prop)).map(prop => prop.name);
 
     // An empty list required: [] is not valid.
     // If all properties are optional, do not specify the required keyword.
@@ -146,7 +166,7 @@ export abstract class SpecGenerator {
     }
   };
 
-  protected getSwaggerTypeForPrimitiveType(dataType: Tsoa.PrimitiveTypeLiteral): Swagger.Schema {
+  protected getSwaggerTypeForPrimitiveType(dataType: Tsoa.PrimitiveTypeLiteral): Swagger.BaseSchema {
     if (dataType === 'object') {
       if (process.env.NODE_ENV !== 'tsoa_test') {
         // eslint-disable-next-line no-console
@@ -162,7 +182,7 @@ export abstract class SpecGenerator {
       }
     }
 
-    const map: Record<Tsoa.PrimitiveTypeLiteral, Swagger.Schema> = {
+    const map: Record<Tsoa.PrimitiveTypeLiteral, Swagger.BaseSchema> = {
       any: {
         // While the any type is discouraged, it does explicitly allows anything, so it should always allow additionalProperties
         additionalProperties: true,
@@ -188,7 +208,7 @@ export abstract class SpecGenerator {
     return map[dataType];
   }
 
-  protected getSwaggerTypeForArrayType(arrayType: Tsoa.ArrayType, title?: string): Swagger.Schema {
+  protected getSwaggerTypeForArrayType(arrayType: Tsoa.ArrayType, title?: string): Swagger.BaseSchema {
     return {
       items: this.getSwaggerType(arrayType.elementType, title),
       type: 'array',
@@ -208,7 +228,7 @@ export abstract class SpecGenerator {
   protected abstract getSwaggerTypeForEnumType(enumType: Tsoa.EnumType, title?: string): Swagger.Schema2 | Swagger.Schema3;
 
   protected hasUndefined(property: Tsoa.Property): boolean {
-    return property.type.dataType === 'undefined' || (property.type.dataType === 'union' && property.type.types.some(type => type.dataType === 'undefined'));
+    return hasUndefined(property);
   }
 
   protected queriesPropertyToQueryParameter(property: Tsoa.Property): Tsoa.Parameter {
@@ -228,5 +248,9 @@ export abstract class SpecGenerator {
 
   protected isRequiredWithoutDefault(prop: Tsoa.Property | Tsoa.Parameter): boolean | undefined {
     return prop.required && prop.default == null;
+  }
+
+  protected isRequiredInSchema(prop: Tsoa.Property): boolean {
+    return Boolean(this.isRequiredWithoutDefault(prop) && !this.hasUndefined(prop));
   }
 }

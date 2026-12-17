@@ -181,6 +181,8 @@ export interface TestModel extends Model {
 
   // prettier-ignore
   stringAndBoolArray?: Array<(string | boolean)>;
+  testModelWithAnnotations?: TestModelWithAnnotations;
+  enumWithTitle?: EnumWithTitle;
 
   /**
    * @example {
@@ -529,7 +531,7 @@ namespace Namespace2 {
     inSecondNamespace: string;
   }
 
-  // eslint-disable-next-line @typescript-eslint/prefer-namespace-keyword, @typescript-eslint/no-namespace
+  // eslint-disable-next-line @typescript-eslint/no-namespace
   export namespace Namespace2 {
     export interface NamespaceType {
       inModule: string;
@@ -765,7 +767,7 @@ export interface HeritageBaseModel {
   value: string;
 }
 
-// eslint-disable-next-line @typescript-eslint/no-empty-interface
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
 export interface HeritageTestModel2 extends HeritageBaseModel {}
 
 export interface DefaultTestModel<T = Word, U = Omit<ErrorResponseModel, 'status'>> {
@@ -826,6 +828,12 @@ export class ParameterTestModel {
   public human!: boolean;
   public gender!: Gender;
   public nicknames?: string[];
+}
+
+export class FormTestModel {
+  public data!: string;
+  public indexes!: EnumNumberValue;
+  public gender!: Gender;
 }
 
 export class ValidateCustomErrorModel {}
@@ -1289,3 +1297,21 @@ type OrderDirection = 'asc' | 'desc';
 type OrderOptions<E> = `${keyof E & string}:${OrderDirection}`;
 
 type TemplateLiteralString = OrderOptions<ParameterTestModel>;
+
+/**
+ * @title Title annotation for model
+ */
+interface TestModelWithAnnotations {
+  /**
+   * @title Title annotation for property
+   */
+  param: string;
+}
+
+/**
+ * @title Title annotation for enum
+ */
+export enum EnumWithTitle {
+  Value1 = 'value1',
+  Value2 = 'value2',
+}
