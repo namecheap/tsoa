@@ -234,7 +234,9 @@ jobs:
       - name: Publish to npm
         shell: bash
         run: |
-          for tarball in pack/namecheap-tsoa-runtime-*.tgz pack/namecheap-tsoa-cli-*.tgz pack/namecheap-tsoa-[0-9]*.tgz; do
+          # The leading ./ is required: npm reads a bare `pack/name.tgz` as the GitHub
+          # shorthand `owner/repo` and tries to clone it.
+          for tarball in ./pack/namecheap-tsoa-runtime-*.tgz ./pack/namecheap-tsoa-cli-*.tgz ./pack/namecheap-tsoa-[0-9]*.tgz; do
             name=$(tar -xOf "$tarball" package/package.json | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).name")
             # A rerun after a partial failure skips what the first attempt published
             if npm view "$name@$VERSION" version > /dev/null 2>&1; then
