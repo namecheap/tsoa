@@ -8,5 +8,8 @@
     "tsoa-tests": "7.0.0-rc.0",
     "tsoa-tests-esm": "7.0.0-rc.0"
   },
-  "changesets": []
+  "changesets": [
+    "branded-primitive-schema",
+    "remove-metadata-generator-hooks"
+  ]
 }

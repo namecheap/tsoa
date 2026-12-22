@@ -1,7 +1,7 @@
 {
   "name": "@namecheap/tsoa-cli",
   "description": "Build swagger-compliant REST APIs using TypeScript and Node",
-  "version": "7.0.0-rc.0",
+  "version": "7.0.0-rc.1",
   "main": "./dist/index.js",
   "typings": "./dist/index.d.ts",
   "files": [
@@ -31,7 +31,7 @@
   "author": "Luke Autry <lukeautry@gmail.com> (http://www.lukeautry.com)",
   "license": "MIT",
   "dependencies": {
-    "@namecheap/tsoa-runtime": "^7.0.0-rc.0",
+    "@namecheap/tsoa-runtime": "^7.0.0-rc.1",
     "fs-extra": "^11.2.0",
     "glob": "^14.0.6",
     "handlebars": "^4.7.10",
